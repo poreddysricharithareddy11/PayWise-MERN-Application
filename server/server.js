@@ -12,6 +12,10 @@ const connectDB = async () => {
       useUnifiedTopology: true,
     });
     console.log('MongoDB Connected to phonepe database successfully!');
+    const hello = await mongoose.connection.db.admin().command({ hello: 1 });
+    if (!hello.setName && hello.msg !== 'isdbgrid') {
+      console.warn('WARNING: money transfers need a MongoDB replica set (or Atlas). This server is standalone, so transfers will fail.');
+    }
   } catch (err) {
     console.error('MongoDB connection error:', err.message);
     process.exit(1);

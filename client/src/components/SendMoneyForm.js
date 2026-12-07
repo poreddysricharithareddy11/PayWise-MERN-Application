@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { sendMoney, getCategories } from '../api';
 import { toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
@@ -23,6 +23,8 @@ const SendMoneyForm = ({ senderId, onTransactionSuccess, userBalance }) => {
   const [isSuccess, setIsSuccess] = useState(false);
   const [showCategoryManager, setShowCategoryManager] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const sendingRef = useRef(false); // blocks a second submit before React re-renders
 
   const fetchCategories = useCallback(async () => {
     if (senderId) {
@@ -55,6 +57,7 @@ const SendMoneyForm = ({ senderId, onTransactionSuccess, userBalance }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (sendingRef.current) return;
     setMessage('');
     setIsSuccess(false);
 
@@ -79,6 +82,8 @@ const SendMoneyForm = ({ senderId, onTransactionSuccess, userBalance }) => {
       category: selectedCategory,
     };
 
+    sendingRef.current = true;
+    setIsSending(true);
     try {
       const result = await sendMoney(transactionData);
 
@@ -107,6 +112,9 @@ const SendMoneyForm = ({ senderId, onTransactionSuccess, userBalance }) => {
       const errMsg = error.response?.data?.error || error.response?.data?.msg || error.message || 'Unknown error';
       setMessage(errMsg + ' ❌');
       setIsSuccess(false);
+    } finally {
+      sendingRef.current = false;
+      setIsSending(false);
     }
   };
 
@@ -242,7 +250,7 @@ const SendMoneyForm = ({ senderId, onTransactionSuccess, userBalance }) => {
           </span>
         </div>
         
-        <button type="submit" style={styles.button}>Send Money</button>
+        <button type="submit" style={styles.button} disabled={isSending}>{isSending ? 'Sending...' : 'Send Money'}</button>
       </form>
       
       {message && <p style={isSuccess ? styles.successText : styles.errorText}>{message}</p>}

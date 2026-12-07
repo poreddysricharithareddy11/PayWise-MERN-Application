@@ -9,6 +9,14 @@ const mongoose = require('mongoose');
 // Predefined categories that are always available and cannot be deleted
 const PREDEFINED_CATEGORIES = ['Shopping', 'Groceries', 'Food', 'Rent', 'Other'];
 
+// A rejected transfer: thrown inside the database transaction so it is rolled back
+class TransferError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
 // --- Helper function to find or create category in a user's categories array ---
 // This function ensures that if a category doesn't exist for a user, it's added
 // with default values. It also handles setting the 'type' correctly.
@@ -79,91 +87,91 @@ router.post('/send', auth, async (req, res) => {
     const isPasswordMatch = await sender.matchPassword(password);
     if (!isPasswordMatch) return res.status(403).json({ error: 'Incorrect password' });
 
-    // Find receiver by UPI ID or Phone Number
-    let receiver;
-    if (receiverIdentifier.includes('@')) {
-      receiver = await User.findOne({ upiId: receiverIdentifier });
-    } else {
-      receiver = await User.findOne({ phone: receiverIdentifier });
-    }
-
-    if (!receiver) return res.status(404).json({ error: 'Receiver not found.' });
-    if (sender.balance < amount) return res.status(400).json({ error: 'Insufficient funds.' });
-    if (sender._id.equals(receiver._id)) return res.status(400).json({ error: 'Cannot send money to yourself.' });
-
-    const actualCategoryName = category ? category.trim() : 'Other';
-    const isCategoryPredefined = PREDEFINED_CATEGORIES.includes(actualCategoryName);
-
-    let exceedsLimit = false;
-    let exceededCategory = '';
-    let limitSet = 0; // Initialize to 0
-    let spentOnCategory = 0; // Initialize to 0
-
-    // Find the sender's category for limit check
-    const senderCategoryForLimitCheck = sender.categories.find(
-      cat => cat.name.toLowerCase() === actualCategoryName.toLowerCase()
-    );
-
-    if (senderCategoryForLimitCheck) {
-      spentOnCategory = senderCategoryForLimitCheck.spent; // Get current spent
-      limitSet = senderCategoryForLimitCheck.limit; // Get current limit
-      if (limitSet > 0) { // Only check if a limit is set
-        const projectedSpent = spentOnCategory + amount;
-        if (projectedSpent > limitSet) {
-          exceedsLimit = true;
-          exceededCategory = actualCategoryName;
+    // Balance check, debit, credit and history record commit together or not at all.
+    // If another transfer touches the same account first, MongoDB aborts and the callback re-runs.
+    let result;
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        // Re-read inside the transaction so the balance is current, including on a retry
+        const sender = await User.findById(senderId).session(session);
+        // Find receiver by UPI ID or Phone Number
+        let receiver;
+        if (receiverIdentifier.includes('@')) {
+          receiver = await User.findOne({ upiId: receiverIdentifier }).session(session);
+        } else {
+          receiver = await User.findOne({ phone: receiverIdentifier }).session(session);
         }
-      }
+
+        if (!receiver) throw new TransferError(404, 'Receiver not found.');
+        if (sender.balance < amount) throw new TransferError(400, 'Insufficient funds.');
+        if (sender._id.equals(receiver._id)) throw new TransferError(400, 'Cannot send money to yourself.');
+
+        const actualCategoryName = category ? category.trim() : 'Other';
+        const isCategoryPredefined = PREDEFINED_CATEGORIES.includes(actualCategoryName);
+
+        let exceedsLimit = false;
+        let exceededCategory = '';
+        let limitSet = 0; // Initialize to 0
+        let spentOnCategory = 0; // Initialize to 0
+
+        // Find the sender's category for limit check
+        const senderCategoryForLimitCheck = sender.categories.find(
+          cat => cat.name.toLowerCase() === actualCategoryName.toLowerCase()
+        );
+
+        if (senderCategoryForLimitCheck) {
+          spentOnCategory = senderCategoryForLimitCheck.spent; // Get current spent
+          limitSet = senderCategoryForLimitCheck.limit; // Get current limit
+          if (limitSet > 0) { // Only check if a limit is set
+            const projectedSpent = spentOnCategory + amount;
+            if (projectedSpent > limitSet) {
+              exceedsLimit = true;
+              exceededCategory = actualCategoryName;
+            }
+          }
+        }
+
+        // Perform the money transfer
+        sender.balance -= amount;
+        receiver.balance += amount;
+
+        // Update sender's category spending
+        const senderCategory = findOrCreateCategory(sender, actualCategoryName, isCategoryPredefined);
+        senderCategory.spent += amount;
+        sender.markModified('categories'); // Mark categories array as modified for Mongoose to save changes
+
+        // Update receiver's category receiving
+        const receiverCategory = findOrCreateCategory(receiver, actualCategoryName, isCategoryPredefined);
+        receiverCategory.received += amount;
+        receiver.markModified('categories'); // Mark categories array as modified
+
+        // Save updated user documents
+        await sender.save();
+        await receiver.save();
+
+        // Create transaction record
+        const [transaction] = await Transaction.create([{
+          senderId: sender._id,
+          receiverId: receiver._id,
+          amount,
+          category: actualCategoryName,
+          timestamp: new Date()
+        }], { session });
+
+        result = { transaction, exceedsLimit, exceededCategory, limitSet, spentOnCategory };
+      });
+    } finally {
+      await session.endSession();
     }
-
-    // --- DEBUGGING LOGS FOR BACKEND ---
-    console.log(`--- Limit Check for ${actualCategoryName} ---`);
-    console.log(`Amount to send: ${amount}`);
-    console.log(`Current spent on category: ${spentOnCategory}`);
-    console.log(`Limit set for category: ${limitSet}`);
-    console.log(`Projected total spent: ${spentOnCategory + amount}`);
-    console.log(`Exceeds limit? ${exceedsLimit}`);
-    console.log(`-----------------------------------`);
-    // --- END DEBUGGING LOGS ---
-
-
-    // Perform the money transfer
-    sender.balance -= amount;
-    receiver.balance += amount;
-
-    // Update sender's category spending
-    const senderCategory = findOrCreateCategory(sender, actualCategoryName, isCategoryPredefined);
-    senderCategory.spent += amount;
-    sender.markModified('categories'); // Mark categories array as modified for Mongoose to save changes
-
-    // Update receiver's category receiving
-    const receiverCategory = findOrCreateCategory(receiver, actualCategoryName, isCategoryPredefined);
-    receiverCategory.received += amount;
-    receiver.markModified('categories'); // Mark categories array as modified
-
-    // Save updated user documents
-    await sender.save();
-    await receiver.save();
-
-    // Create transaction record
-    const transaction = await Transaction.create({
-      senderId: sender._id,
-      receiverId: receiver._id,
-      amount,
-      category: actualCategoryName,
-      timestamp: new Date()
-    });
 
     // Send response including limit check details
-    res.json({
-      message: 'Transaction successful',
-      transaction,
-      exceedsLimit,
-      exceededCategory,
-      limitSet,      // Return the limit that was set for the category
-      spentOnCategory // Return the amount spent on the category BEFORE this transaction
-    });
+    // spentOnCategory is the amount spent BEFORE this transaction
+    res.json({ message: 'Transaction successful', ...result });
   } catch (err) {
+    if (err instanceof TransferError) {
+      return res.status(err.status).json({ error: err.message });
+    }
     console.error('Transaction failed:', err);
     // Provide a more specific error message if it's a known error type
     if (err.name === 'ValidationError') {

@@ -98,7 +98,7 @@
 
 ### **Prerequisites**
 - Node.js (v14 or higher)
-- MongoDB
+- MongoDB running as a replica set, or MongoDB Atlas (money transfers use database transactions, which a standalone server does not support). For a local server, start `mongod` with `--replSet rs0`, run `rs.initiate()` once in `mongosh`, and add `?replicaSet=rs0` to `MONGO_URI`.
 - npm or yarn
 
 ### **Installation**
