@@ -4,8 +4,6 @@ const router = express.Router();
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const auth = require('../middleware/auth');
-const bcrypt = require('bcryptjs'); // Assuming bcryptjs is used for password hashing
-const jwt = require('jsonwebtoken'); // Assuming jsonwebtoken is used for authentication
 const mongoose = require('mongoose');
 
 // Predefined categories that are always available and cannot be deleted
@@ -32,138 +30,6 @@ const findOrCreateCategory = (user, categoryName, isPredefined) => {
   return category;
 };
 
-// @route   POST /api/auth/register
-// @desc    Register user
-// @access  Public
-router.post('/auth/register', async (req, res) => {
-  console.log('Backend /auth/register - Received req.body:', req.body); // Debugging log
-
-  const { name, upiId, phone, password } = req.body;
-
-  try {
-    // Basic validation
-    if (!name || !upiId || !password) {
-      return res.status(400).json({ msg: 'Please enter all required fields for registration.' });
-    }
-
-    // Check if user already exists by UPI ID or Phone Number (if phone is provided)
-    let existingUser;
-    if (phone) {
-      existingUser = await User.findOne({ $or: [{ upiId }, { phone }] });
-    } else {
-      existingUser = await User.findOne({ upiId });
-    }
-
-    if (existingUser) {
-      if (existingUser.upiId === upiId) {
-        return res.status(400).json({ msg: 'User with this UPI ID already exists.' });
-      }
-      if (phone && existingUser.phone === phone) {
-        return res.status(400).json({ msg: 'User with this Phone Number already exists.' });
-      }
-      return res.status(400).json({ msg: 'User with this UPI ID or Phone Number already exists.' });
-    }
-
-    // Create new user instance. Password will be hashed by the pre-save hook in User model.
-    const newUserData = { name, upiId, password, balance: 10000 };
-    if (phone) newUserData.phone = phone;
-    const newUser = new User(newUserData);
-
-    await newUser.save(); // This triggers the pre-save hook for password hashing and category initialization
-
-    // Generate JWT
-    const payload = {
-      user: {
-        id: newUser.id,
-        name: newUser.name,
-        upiId: newUser.upiId,
-        phoneNumber: newUser.phone,
-      },
-    };
-
-    jwt.sign(
-      payload,
-      process.env.JWT_SECRET,
-      { expiresIn: '1h' },
-      (err, token) => {
-        if (err) throw err;
-        res.json({
-          token,
-          user: {
-            userId: newUser.id,
-            name: newUser.name,
-            upiId: newUser.upiId,
-            phoneNumber: newUser.phone,
-          },
-          msg: 'Registration successful!',
-        });
-      }
-    );
-  } catch (err) {
-    console.error('Server error during registration:', err.message);
-    res.status(500).send('Server error during registration.');
-  }
-});
-
-// @route   POST /api/auth/login
-// @desc    Authenticate user & get token
-// @access  Public
-router.post('/auth/login', async (req, res) => {
-  console.log('Backend /auth/login - Received req.body:', req.body); // Debugging log
-
-  const { upiId, password } = req.body;
-
-  try {
-    if (!upiId || !password) {
-      return res.status(400).json({ msg: 'Please enter both UPI ID and password.' });
-    }
-
-    const user = await User.findOne({ upiId });
-    if (!user) {
-      return res.status(400).json({ msg: 'Invalid credentials. User not found.' });
-    }
-
-    // Compare entered password with hashed password from DB
-    const isMatch = await user.matchPassword(password);
-    if (!isMatch) {
-      return res.status(400).json({ msg: 'Invalid credentials. Incorrect password.' });
-    }
-
-    // Generate JWT
-    const payload = {
-      user: {
-        id: user.id,
-        name: user.name,
-        upiId: user.upiId,
-        phoneNumber: user.phone, // Ensure 'phone' is used here to match model
-      },
-    };
-
-    jwt.sign(
-      payload,
-      process.env.JWT_SECRET,
-      { expiresIn: '1h' },
-      (err, token) => {
-        if (err) throw err;
-        res.json({
-          token,
-          user: {
-            userId: user.id,
-            name: user.name,
-            upiId: user.upiId,
-            phoneNumber: user.phone,
-          },
-          msg: 'Login successful!',
-        });
-      }
-    );
-  } catch (err) {
-    console.error('Server error during login:', err.message);
-    res.status(500).send('Server error during login.');
-  }
-});
-
-
 // @route GET /api/balance/:id
 // @desc Get user balance and categories
 // @access Private (via auth middleware)
@@ -189,12 +55,21 @@ router.get('/balance/:id', auth, async (req, res) => {
 // @desc Transfer money between users with limit check
 // @access Private (via auth middleware)
 router.post('/send', auth, async (req, res) => {
-  const { senderId, receiverIdentifier, amount, password, category } = req.body;
+  const { senderId, receiverIdentifier, password, category } = req.body;
+  // Always do arithmetic on a number: a string amount would be concatenated onto balances
+  const amount = Number(req.body.amount);
 
   try {
     // Authorization check: Ensure the senderId in the request body matches the authenticated user's ID
     if (req.user.id !== senderId) {
       return res.status(403).json({ msg: 'Not authorized to perform this transfer.' });
+    }
+
+    if (typeof receiverIdentifier !== 'string' || !receiverIdentifier || typeof password !== 'string' || !password) {
+      return res.status(400).json({ error: 'Receiver and password are required.' });
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ error: 'Transfer amount must be a positive number.' });
     }
 
     const sender = await User.findById(senderId);
@@ -215,8 +90,6 @@ router.post('/send', auth, async (req, res) => {
     if (!receiver) return res.status(404).json({ error: 'Receiver not found.' });
     if (sender.balance < amount) return res.status(400).json({ error: 'Insufficient funds.' });
     if (sender._id.equals(receiver._id)) return res.status(400).json({ error: 'Cannot send money to yourself.' });
-    if (amount <= 0) return res.status(400).json({ error: 'Transfer amount must be positive.' });
-
 
     const actualCategoryName = category ? category.trim() : 'Other';
     const isCategoryPredefined = PREDEFINED_CATEGORIES.includes(actualCategoryName);
@@ -409,7 +282,7 @@ router.post('/categories/:userId', auth, async (req, res) => { // Path changed t
       return res.status(404).json({ msg: 'User not found.' });
     }
 
-    const trimmedCategoryName = categoryName.trim();
+    const trimmedCategoryName = typeof categoryName === 'string' ? categoryName.trim() : '';
     if (!trimmedCategoryName) {
       return res.status(400).json({ msg: 'Category name cannot be empty.' });
     }
@@ -588,7 +461,7 @@ router.get('/analytics/:userId/monthly-spending', auth, async (req, res) => {
                 $project: {
                     _id: 0,
                     year: '$_id.year',
-                    month: 1,
+                    month: '$_id.month',
                     monthlyTotal: 1,
                     categories: 1,
                 },

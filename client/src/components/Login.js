@@ -88,32 +88,6 @@ const Login = ({ setUser, onSwitchToRegister }) => {
       marginTop: '15px',
       fontWeight: 'bold',
     },
-    noteBox: {
-      backgroundColor: '#fff3cd',
-      border: '1px solid #ffeaa7',
-      borderRadius: '5px',
-      padding: '15px',
-      marginTop: '20px',
-      textAlign: 'left',
-    },
-    noteTitle: {
-      color: '#856404',
-      fontWeight: 'bold',
-      marginBottom: '10px',
-      fontSize: '1em',
-    },
-    noteText: {
-      color: '#856404',
-      fontSize: '0.9em',
-      lineHeight: '1.4',
-      marginBottom: '8px',
-    },
-    upiList: {
-      color: '#856404',
-      fontSize: '0.9em',
-      lineHeight: '1.4',
-      marginTop: '5px',
-    },
   };
 
   return (
@@ -142,23 +116,6 @@ const Login = ({ setUser, onSwitchToRegister }) => {
               required
               style={styles.input}
             />
-          </div>
-          
-          {/* Note Section Inside Form */}
-          <div style={styles.noteBox}>
-            <div style={styles.noteTitle}>📝 Demo Information:</div>
-            <div style={styles.noteText}>
-              <strong>Default Password:</strong> 1234 (for all users)
-            </div>
-            <div style={styles.noteText}>
-              <strong>Available UPI IDs for testing:</strong>
-            </div>
-            <div style={styles.upiList}>
-              • alice@upi<br/>
-              • bob@upi<br/>
-              • charlie@upi<br/>
-              • david@upi
-            </div>
           </div>
           
           <button type="submit" style={styles.button}>Login</button>

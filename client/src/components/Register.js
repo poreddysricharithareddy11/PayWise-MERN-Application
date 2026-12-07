@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { register } from '../api';
+import { toast } from 'react-toastify';
 
 const Register = ({ onRegisterSuccess, onSwitchToLogin }) => {
   const [name, setName] = useState('');
@@ -26,9 +27,9 @@ const Register = ({ onRegisterSuccess, onSwitchToLogin }) => {
     const registrationData = { name, upiId, password };
     if (phoneNumber) registrationData.phone = phoneNumber;
     try {
-      const response = await register(registrationData);
+      await register(registrationData);
       // If registration is successful, show a success message
-      setMessage('Registration is successful');
+      toast.success('Registration is successful. Please log in.');
       onRegisterSuccess();
     } catch (error) {
       // Handle both object and string error responses

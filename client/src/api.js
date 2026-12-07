@@ -76,12 +76,12 @@ export const addCategory = async (userId, categoryData) => {
 };
 
 export const deleteCategory = async (userId, categoryName) => {
-  const response = await api.delete(`/categories/${userId}/${categoryName}`);
+  const response = await api.delete(`/categories/${userId}/${encodeURIComponent(categoryName)}`);
   return response.data;
 };
 
 export const setCategoryLimit = async (userId, categoryName, limitAmount) => {
-  const response = await api.put(`/categories/${userId}/${categoryName}/set-limit`, {
+  const response = await api.put(`/categories/${userId}/${encodeURIComponent(categoryName)}/set-limit`, {
     limit: limitAmount,
   });
   return response.data;

@@ -12,32 +12,29 @@ router.post('/register', async (req, res) => {
 
   try {
     // Basic validation
-    if (!name || !upiId || !password) {
+    if (!name || !upiId || !phone || !password) {
       return res.status(400).json({ msg: 'Please enter all required fields for registration.' });
     }
-
-    // Check if user already exists by UPI ID or Phone Number (if phone is provided)
-    let existingUser;
-    if (phone) {
-      existingUser = await User.findOne({ $or: [{ upiId }, { phone }] });
-    } else {
-      existingUser = await User.findOne({ upiId });
+    // Login tells UPI IDs and phone numbers apart by the '@'
+    if (!String(upiId).includes('@') || String(phone).includes('@')) {
+      return res.status(400).json({ msg: "UPI ID must contain '@' and the phone number must not." });
     }
+
+    // Check if user already exists by UPI ID or Phone Number
+    const existingUser = await User.findOne({ $or: [{ upiId }, { phone }] });
 
     if (existingUser) {
       if (existingUser.upiId === upiId) {
         return res.status(400).json({ msg: 'User with this UPI ID already exists.' });
       }
-      if (phone && existingUser.phone === phone) {
+      if (existingUser.phone === phone) {
         return res.status(400).json({ msg: 'User with this Phone Number already exists.' });
       }
       return res.status(400).json({ msg: 'User with this UPI ID or Phone Number already exists.' });
     }
 
     // Create new user instance. Password will be hashed by the pre-save hook in User model.
-    const newUserData = { name, upiId, password, balance: 10000 };
-    if (phone) newUserData.phone = phone;
-    const user = new User(newUserData);
+    const user = new User({ name, upiId, phone, password, balance: 10000 });
 
     await user.save();
 

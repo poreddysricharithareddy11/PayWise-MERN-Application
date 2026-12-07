@@ -22,7 +22,7 @@ const Dashboard = ({ user, handleLogout }) => {
       console.log("Skipping fetchDashboardData: user or userId is missing.");
       return;
     }
-    setIsLoading(true);
+    // isLoading is only true for the first load; later refreshes keep the page mounted
     setError(null);
     try {
       // getBalance now returns both balance and categories from backend
