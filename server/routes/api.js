@@ -4,10 +4,14 @@ const router = express.Router();
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const auth = require('../middleware/auth');
+const { passwordAttempts, lookups } = require('../middleware/limits');
 const mongoose = require('mongoose');
 
 // Predefined categories that are always available and cannot be deleted
 const PREDEFINED_CATEGORIES = ['Shopping', 'Groceries', 'Food', 'Rent', 'Other'];
+
+// Case-insensitive exact match for a category name
+const exactName = (name) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
 
 // A rejected transfer: thrown inside the database transaction so it is rolled back
 class TransferError extends Error {
@@ -16,6 +20,12 @@ class TransferError extends Error {
     this.status = status;
   }
 }
+
+// Money is stored as rupees; round after arithmetic so paise don't drift (0.1 + 0.2)
+const toMoney = (n) => Math.round(n * 100) / 100;
+
+const findByIdentifier = (identifier) =>
+  User.findOne(identifier.includes('@') ? { upiId: identifier } : { phone: identifier });
 
 // --- Helper function to find or create category in a user's categories array ---
 // This function ensures that if a category doesn't exist for a user, it's added
@@ -37,6 +47,26 @@ const findOrCreateCategory = (user, categoryName, isPredefined) => {
   }
   return category;
 };
+
+// @route GET /api/lookup?identifier=
+// @desc Show who a UPI ID or phone number belongs to, before paying
+// @access Private
+router.get('/lookup', auth, async (req, res) => {
+  const { identifier } = req.query;
+  if (typeof identifier !== 'string' || !identifier.trim()) {
+    return res.status(400).json({ error: 'Enter a UPI ID or phone number.' });
+  }
+  if (!lookups.allow(req.user.id, res)) return;
+  try {
+    const user = await findByIdentifier(identifier.trim()).select('name upiId');
+    if (!user) return res.status(404).json({ error: 'No PayWise account found for that UPI ID or phone number.' });
+    if (user.id === req.user.id) return res.status(400).json({ error: 'You cannot send money to yourself.' });
+    res.json({ name: user.name, upiId: user.upiId });
+  } catch (err) {
+    console.error('Lookup failed:', err.message);
+    res.status(500).json({ error: 'Could not look up that account.' });
+  }
+});
 
 // @route GET /api/balance/:id
 // @desc Get user balance and categories
@@ -60,10 +90,10 @@ router.get('/balance/:id', auth, async (req, res) => {
 });
 
 // @route POST /api/send
-// @desc Transfer money between users with limit check
+// @desc Transfer money between users (monthly limit warnings are worked out by the app)
 // @access Private (via auth middleware)
 router.post('/send', auth, async (req, res) => {
-  const { senderId, receiverIdentifier, password, category } = req.body;
+  const { senderId, receiverIdentifier, password, category, requestId } = req.body;
   // Always do arithmetic on a number: a string amount would be concatenated onto balances
   const amount = Number(req.body.amount);
 
@@ -79,13 +109,21 @@ router.post('/send', auth, async (req, res) => {
     if (!Number.isFinite(amount) || amount <= 0) {
       return res.status(400).json({ error: 'Transfer amount must be a positive number.' });
     }
+    if (toMoney(amount) !== amount) {
+      return res.status(400).json({ error: 'Amount can have at most 2 decimal places.' });
+    }
+    if ((category !== undefined && typeof category !== 'string') || (requestId !== undefined && (typeof requestId !== 'string' || requestId.length > 64))) {
+      return res.status(400).json({ error: 'Invalid payment details.' });
+    }
 
     const sender = await User.findById(senderId);
     if (!sender) return res.status(404).json({ error: 'Sender not found' });
 
     // Password verification
+    if (!passwordAttempts.allow(`user:${req.user.id}`, res)) return;
     const isPasswordMatch = await sender.matchPassword(password);
     if (!isPasswordMatch) return res.status(403).json({ error: 'Incorrect password' });
+    passwordAttempts.reset(`user:${req.user.id}`);
 
     // Balance check, debit, credit and history record commit together or not at all.
     // If another transfer touches the same account first, MongoDB aborts and the callback re-runs.
@@ -95,55 +133,39 @@ router.post('/send', auth, async (req, res) => {
       await session.withTransaction(async () => {
         // Re-read inside the transaction so the balance is current, including on a retry
         const sender = await User.findById(senderId).session(session);
-        // Find receiver by UPI ID or Phone Number
-        let receiver;
-        if (receiverIdentifier.includes('@')) {
-          receiver = await User.findOne({ upiId: receiverIdentifier }).session(session);
-        } else {
-          receiver = await User.findOne({ phone: receiverIdentifier }).session(session);
+        const receiver = await findByIdentifier(receiverIdentifier).session(session);
+
+        // Already processed this payment request? Return the original instead of paying again
+        if (requestId) {
+          const previous = await Transaction.findOne({ senderId, requestId }).session(session);
+          if (previous) {
+            if (previous.amount !== amount || !receiver || !previous.receiverId.equals(receiver._id)) {
+              throw new TransferError(409, 'This payment request was already used. Please start again.');
+            }
+            result = { transaction: previous, duplicate: true };
+            return;
+          }
         }
 
         if (!receiver) throw new TransferError(404, 'Receiver not found.');
         if (sender.balance < amount) throw new TransferError(400, 'Insufficient funds.');
         if (sender._id.equals(receiver._id)) throw new TransferError(400, 'Cannot send money to yourself.');
 
-        const actualCategoryName = category ? category.trim() : 'Other';
+        const actualCategoryName = (category && category.trim()) || 'Other';
         const isCategoryPredefined = PREDEFINED_CATEGORIES.includes(actualCategoryName);
 
-        let exceedsLimit = false;
-        let exceededCategory = '';
-        let limitSet = 0; // Initialize to 0
-        let spentOnCategory = 0; // Initialize to 0
-
-        // Find the sender's category for limit check
-        const senderCategoryForLimitCheck = sender.categories.find(
-          cat => cat.name.toLowerCase() === actualCategoryName.toLowerCase()
-        );
-
-        if (senderCategoryForLimitCheck) {
-          spentOnCategory = senderCategoryForLimitCheck.spent; // Get current spent
-          limitSet = senderCategoryForLimitCheck.limit; // Get current limit
-          if (limitSet > 0) { // Only check if a limit is set
-            const projectedSpent = spentOnCategory + amount;
-            if (projectedSpent > limitSet) {
-              exceedsLimit = true;
-              exceededCategory = actualCategoryName;
-            }
-          }
-        }
-
         // Perform the money transfer
-        sender.balance -= amount;
-        receiver.balance += amount;
+        sender.balance = toMoney(sender.balance - amount);
+        receiver.balance = toMoney(receiver.balance + amount);
 
         // Update sender's category spending
         const senderCategory = findOrCreateCategory(sender, actualCategoryName, isCategoryPredefined);
-        senderCategory.spent += amount;
+        senderCategory.spent = toMoney(senderCategory.spent + amount);
         sender.markModified('categories'); // Mark categories array as modified for Mongoose to save changes
 
         // Update receiver's category receiving
         const receiverCategory = findOrCreateCategory(receiver, actualCategoryName, isCategoryPredefined);
-        receiverCategory.received += amount;
+        receiverCategory.received = toMoney(receiverCategory.received + amount);
         receiver.markModified('categories'); // Mark categories array as modified
 
         // Save updated user documents
@@ -156,17 +178,16 @@ router.post('/send', auth, async (req, res) => {
           receiverId: receiver._id,
           amount,
           category: actualCategoryName,
+          requestId,
           timestamp: new Date()
         }], { session });
 
-        result = { transaction, exceedsLimit, exceededCategory, limitSet, spentOnCategory };
+        result = { transaction };
       });
     } finally {
       await session.endSession();
     }
 
-    // Send response including limit check details
-    // spentOnCategory is the amount spent BEFORE this transaction
     res.json({ message: 'Transaction successful', ...result });
   } catch (err) {
     if (err instanceof TransferError) {
@@ -217,10 +238,17 @@ router.post('/transactions/message/:id', auth, async (req, res) => {
       return res.status(403).json({ msg: 'Not authorized to send message for this transaction.' });
     }
 
-    txn.messages.push({ sender: senderId, message, timestamp: new Date() });
+    const text = typeof message === 'string' ? message.trim() : '';
+    if (!text || text.length > 300) {
+      return res.status(400).json({ error: 'Message must be 1 to 300 characters.' });
+    }
+
+    txn.messages.push({ sender: senderId, message: text, timestamp: new Date() });
     await txn.save();
 
     const populated = await Transaction.findById(req.params.id)
+      .populate('senderId', 'name upiId')
+      .populate('receiverId', 'name upiId')
       .populate('messages.sender', 'name upiId');
 
     res.json(populated);
@@ -285,27 +313,23 @@ router.post('/categories/:userId', auth, async (req, res) => { // Path changed t
       return res.status(403).json({ msg: 'Not authorized to add categories for this user.' });
     }
 
-    const user = await User.findById(req.params.userId);
-    if (!user) {
-      return res.status(404).json({ msg: 'User not found.' });
-    }
-
-    const trimmedCategoryName = typeof categoryName === 'string' ? categoryName.trim() : '';
-    if (!trimmedCategoryName) {
+    const name = typeof categoryName === 'string' ? categoryName.trim() : '';
+    if (!name) {
       return res.status(400).json({ msg: 'Category name cannot be empty.' });
     }
-
-    const existingCategory = user.categories.find(
-      cat => cat.name.toLowerCase() === trimmedCategoryName.toLowerCase()
-    );
-
-    if (existingCategory) {
-      return res.status(400).json({ msg: 'Category with this name already exists for you.' });
+    if (name.length > 30) {
+      return res.status(400).json({ msg: 'Category name can be at most 30 characters.' });
     }
 
-    user.categories.push({ name: trimmedCategoryName, spent: 0, received: 0, type: 'custom', limit: 0 });
-    user.markModified('categories');
-    await user.save();
+    // Only pushes if no category with this name (any case) exists
+    const user = await User.findOneAndUpdate(
+      { _id: req.params.userId, 'categories.name': { $not: exactName(name) } },
+      { $push: { categories: { name, spent: 0, received: 0, type: 'custom', limit: 0 } } },
+      { new: true }
+    );
+    if (!user) {
+      return res.status(400).json({ msg: 'Category with this name already exists for you.' });
+    }
 
     res.status(201).json(user.categories);
   } catch (err) {
@@ -325,18 +349,18 @@ router.delete('/categories/:userId/:categoryName', auth, async (req, res) => { /
       return res.status(403).json({ msg: 'Not authorized to delete categories for this user.' });
     }
 
-    const user = await User.findById(req.params.userId);
+    if (PREDEFINED_CATEGORIES.some(p => p.toLowerCase() === categoryName.toLowerCase())) {
+      return res.status(400).json({ msg: 'Built-in categories cannot be deleted.' });
+    }
+
+    const user = await User.findByIdAndUpdate(
+      req.params.userId,
+      { $pull: { categories: { name: exactName(categoryName) } } },
+      { new: true }
+    );
     if (!user) {
       return res.status(404).json({ msg: 'User not found.' });
     }
-
-    // Remove the block that prevents deletion of predefined categories
-    user.categories = user.categories.filter(
-      (cat) => cat.name.toLowerCase() !== categoryName.toLowerCase()
-    );
-
-    user.markModified('categories');
-    await user.save();
 
     res.json(user.categories);
   } catch (err) {
@@ -357,29 +381,21 @@ router.put('/categories/:userId/:categoryName/set-limit', auth, async (req, res)
       return res.status(403).json({ msg: 'Not authorized to set limits for this user.' });
     }
 
-    const user = await User.findById(req.params.userId);
-    if (!user) {
-      return res.status(404).json({ msg: 'User not found.' });
-    }
-
-    const categoryToUpdate = user.categories.find(
-      (cat) => cat.name.toLowerCase() === categoryName.toLowerCase()
-    );
-
-    if (!categoryToUpdate) {
-      return res.status(404).json({ msg: 'Category not found for this user.' });
-    }
-
-    const newLimit = parseFloat(limit);
-    if (isNaN(newLimit) || newLimit < 0) {
+    const newLimit = Number(limit);
+    if (limit === '' || !Number.isFinite(newLimit) || newLimit < 0) {
       return res.status(400).json({ msg: 'Limit must be a non-negative number.' });
     }
 
-    categoryToUpdate.limit = newLimit;
-    user.markModified('categories');
-    await user.save();
+    const user = await User.findOneAndUpdate(
+      { _id: req.params.userId, 'categories.name': exactName(categoryName) },
+      { $set: { 'categories.$.limit': toMoney(newLimit) } },
+      { new: true }
+    );
+    if (!user) {
+      return res.status(404).json({ msg: 'Category not found for this user.' });
+    }
 
-    res.json(user.categories); // Respond with updated categories
+    res.json(user.categories);
   } catch (err) {
     console.error('Server Error setting category limit:', err.message);
     res.status(500).json({ msg: 'Server Error setting category limit.' });

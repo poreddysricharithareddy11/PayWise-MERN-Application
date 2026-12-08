@@ -4,6 +4,8 @@ const cors = require('cors');
 require('dotenv').config();
 
 const app = express();
+// Behind a hosting proxy (Render), use the visitor's address rather than the proxy's
+if (process.env.RENDER || process.env.TRUST_PROXY) app.set('trust proxy', 1);
 
 const connectDB = async () => {
   try {
@@ -25,9 +27,13 @@ connectDB();
 
 app.use(express.json()); // For parsing application/json
 
+// Local testing from a phone: ALLOW_LAN=true also accepts pages served from private network addresses
+const LAN_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1|10(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2}):\d+$/;
+
 // CORS configuration for production
 const corsOptions = {
   origin: [
+    ...(process.env.ALLOW_LAN === 'true' ? [LAN_ORIGIN] : []),
     'http://localhost:3000', // Local development
     'https://pay-wise-mern-application.vercel.app', // Your actual Vercel frontend URL
     process.env.FRONTEND_URL // Environment variable for frontend URL

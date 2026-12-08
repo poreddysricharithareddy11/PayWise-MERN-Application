@@ -3,6 +3,7 @@ const router = express.Router();
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const auth = require('../middleware/auth'); // Ensure auth middleware is imported
+const { passwordAttempts } = require('../middleware/limits');
 
 // @route   POST /api/auth/register
 // @desc    Register user
@@ -68,9 +69,12 @@ router.post('/login', async (req, res) => {
 
   try {
     // Input validation: Ensure identifier and password are provided
-    if (!identifier || !password) {
+    if (typeof identifier !== 'string' || typeof password !== 'string' || !identifier || !password) {
       return res.status(400).json({ msg: 'Please enter both UPI ID/Phone Number and password.' });
     }
+
+    const attemptKey = `login:${req.ip}:${identifier}`;
+    if (!passwordAttempts.allow(attemptKey, res)) return;
 
     // Find user by UPI ID or Phone Number
     let user;
@@ -90,6 +94,7 @@ router.post('/login', async (req, res) => {
     if (!isMatch) {
       return res.status(400).json({ msg: 'Invalid credentials. Incorrect password.' });
     }
+    passwordAttempts.reset(attemptKey);
 
     // Generate JWT
     const payload = {
@@ -136,6 +141,50 @@ router.get('/', auth, async (req, res) => {
   } catch (err) {
     console.error(err.message);
     res.status(500).send('Server Error');
+  }
+});
+
+// @route   PUT /api/auth/profile
+// @desc    Change your display name
+// @access  Private
+router.put('/profile', auth, async (req, res) => {
+  const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+  if (!name || name.length > 50) {
+    return res.status(400).json({ msg: 'Name must be 1 to 50 characters.' });
+  }
+  try {
+    const user = await User.findByIdAndUpdate(req.user.id, { name }, { new: true });
+    if (!user) return res.status(404).json({ msg: 'User not found.' });
+    res.json({ userId: user.id, name: user.name, upiId: user.upiId, phone: user.phone });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Could not update your profile.' });
+  }
+});
+
+// @route   PUT /api/auth/password
+// @desc    Change your password (any new password the user chooses is accepted)
+// @access  Private
+router.put('/password', auth, async (req, res) => {
+  const { currentPassword, newPassword } = req.body;
+  if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword) {
+    return res.status(400).json({ msg: 'Enter your current and new password.' });
+  }
+  try {
+    if (!passwordAttempts.allow(`user:${req.user.id}`, res)) return;
+    const user = await User.findById(req.user.id);
+    if (!user) return res.status(404).json({ msg: 'User not found.' });
+    // 403, not 401: the session is fine, so the app must not log the user out
+    if (!(await user.matchPassword(currentPassword))) {
+      return res.status(403).json({ msg: 'Current password is incorrect.' });
+    }
+    passwordAttempts.reset(`user:${req.user.id}`);
+    user.password = newPassword; // hashed by the model's pre-save hook
+    await user.save();
+    res.json({ msg: 'Password changed.' });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Could not change your password.' });
   }
 });
 

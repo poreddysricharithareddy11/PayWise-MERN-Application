@@ -1,96 +1,53 @@
 import axios from 'axios';
 
-// Use environment variable for API URL in production, fallback to localhost for development
-const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
+// Set REACT_APP_API_URL in production. In development the API is on port 5000 of whichever
+// host served the page, so a phone on the same Wi-Fi reaches the computer, not itself.
+const API_URL = process.env.REACT_APP_API_URL || `http://${window.location.hostname}:5000/api`;
 
-const api = axios.create({
-  baseURL: API_URL,
+const api = axios.create({ baseURL: API_URL, timeout: 20000 });
+
+// Called when the server rejects our token, so the app can return to the login screen
+let onUnauthorized = () => {};
+export const setUnauthorizedHandler = (handler) => {
+  onUnauthorized = handler;
+};
+
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem('token');
+  if (token) config.headers['x-auth-token'] = token;
+  return config;
 });
 
-// Add a request interceptor to include the token for all requests
-api.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('token');
-    if (token) {
-      config.headers['x-auth-token'] = token;
-    }
-    return config;
-  },
+api.interceptors.response.use(
+  (response) => response,
   (error) => {
+    if (error.response?.status === 401) onUnauthorized();
     return Promise.reject(error);
   }
 );
 
-// User Authentication
-export const register = async (userData) => {
-  const response = await api.post('/auth/register', userData);
-  return response.data;
-};
+const data = (request) => request.then((response) => response.data);
+const enc = encodeURIComponent;
 
-export const login = async (credentials) => {
-  try {
-    const response = await api.post('/auth/login', credentials);
-    return response.data; // This returns the actual data payload (token, user, msg)
-  } catch (error) {
-    throw error; // Re-throw to be caught by the component
-  }
-};
+export const register = (userData) => data(api.post('/auth/register', userData));
+export const login = (credentials) => data(api.post('/auth/login', credentials));
 
-// User Data & Balances
-export const getBalance = async (userId) => {
-  const response = await api.get(`/balance/${userId}`);
-  return response.data;
-};
+export const updateProfile = (name) => data(api.put('/auth/profile', { name }));
+export const changePassword = (currentPassword, newPassword) =>
+  data(api.put('/auth/password', { currentPassword, newPassword }));
 
-export const getTransactions = async (userId) => {
-  const response = await api.get(`/transactions/history/${userId}`);
-  return response.data;
-};
+export const getBalance = (userId) => data(api.get(`/balance/${userId}`));
+export const getTransactions = (userId) => data(api.get(`/transactions/history/${userId}`));
+export const getSingleTransaction = (id) => data(api.get(`/transactions/${id}`));
+export const addTransactionMessage = (id, senderId, message) =>
+  data(api.post(`/transactions/message/${id}`, { senderId, message }));
 
-// Get a single transaction by its ID
-export const getSingleTransaction = async (transactionId) => {
-  const response = await api.get(`/transactions/${transactionId}`);
-  return response.data;
-};
+export const lookupRecipient = (identifier) => data(api.get('/lookup', { params: { identifier } }));
+export const sendMoney = (transactionData) => data(api.post('/send', transactionData));
 
-export const getAnalysis = async (userId) => {
-  const response = await api.get(`/analysis/${userId}`);
-  return response.data;
-};
-
-// Send Money
-export const sendMoney = async (transactionData) => {
-  const response = await api.post('/send', transactionData);
-  return response.data;
-};
-
-// Categories
-export const getCategories = async (userId) => {
-  const response = await api.get(`/categories/${userId}`);
-  return response.data;
-};
-
-export const addCategory = async (userId, categoryData) => {
-  const response = await api.post(`/categories/${userId}`, categoryData);
-  return response.data;
-};
-
-export const deleteCategory = async (userId, categoryName) => {
-  const response = await api.delete(`/categories/${userId}/${encodeURIComponent(categoryName)}`);
-  return response.data;
-};
-
-export const setCategoryLimit = async (userId, categoryName, limitAmount) => {
-  const response = await api.put(`/categories/${userId}/${encodeURIComponent(categoryName)}/set-limit`, {
-    limit: limitAmount,
-  });
-  return response.data;
-};
-
-// Analytics (for charts)
-export const getMonthlySpendingAnalytics = async (userId) => {
-  const response = await api.get(`/analytics/${userId}/monthly-spending`);
-  return response.data;
-};
+export const addCategory = (userId, categoryData) => data(api.post(`/categories/${userId}`, categoryData));
+export const deleteCategory = (userId, name) => data(api.delete(`/categories/${userId}/${enc(name)}`));
+export const setCategoryLimit = (userId, name, limit) =>
+  data(api.put(`/categories/${userId}/${enc(name)}/set-limit`, { limit }));
 
 export default api;

@@ -1,542 +1,227 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { setCategoryLimit, getMonthlySpendingAnalytics } from '../api';
-import { Pie } from 'react-chartjs-2';
-import { Chart as ChartJS, ArcElement, Title, Tooltip, Legend } from 'chart.js';
+import React, { useState } from 'react';
+import { Bar, Doughnut } from 'react-chartjs-2';
+import { ArcElement, BarElement, CategoryScale, Chart as ChartJS, LinearScale, Tooltip } from 'chart.js';
+import { toast } from 'react-toastify';
+import { setCategoryLimit } from '../api';
+import { errorMessage, formatMoney, sortCategories, toCsv } from '../utils';
+import { buildReport, PERIODS } from '../reports';
+import { Avatar, LimitBar } from './ui';
+import { CategoryIcon, Icon } from './icons';
 
-ChartJS.register(ArcElement, Title, Tooltip, Legend);
+ChartJS.register(ArcElement, BarElement, CategoryScale, LinearScale, Tooltip);
 
-const SpendingAnalysis = ({ userId, analysisData, onRefreshAnalysis, categories }) => {
-  const [limitInput, setLimitInput] = useState({});
-  const [message, setMessage] = useState('');
-  const [isSuccess, setIsSuccess] = useState(false);
+const COLORS = ['#6d3bd9', '#0ea5e9', '#f59e0b', '#10b981', '#ec4899', '#6366f1', '#ef4444', '#14b8a6', '#f97316', '#84cc16'];
+const money = { callbacks: { label: (c) => ` ${c.dataset.label || c.label}: ${formatMoney(c.raw)}` } };
 
-  const [monthlySpendingData, setMonthlySpendingData] = useState([]);
-  const [loadingCharts, setLoadingCharts] = useState(true);
-  const [errorCharts, setErrorCharts] = useState(null);
-  const [currentMonthIndex, setCurrentMonthIndex] = useState(0);
+const LimitRow = ({ category, onSave }) => {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const { name, spent, limit } = category;
 
-  const styles = {
-    container: {
-      backgroundColor: '#fff',
-      padding: '25px',
-      borderRadius: '8px',
-      boxShadow: '0 2px 10px rgba(0,0,0,0.05)',
-      marginTop: '20px',
-    },
-    noData: {
-      textAlign: 'center',
-      padding: '30px',
-      fontSize: '1.1em',
-      color: '#888',
-    },
-    summary: {
-      display: 'flex',
-      justifyContent: 'space-around',
-      marginBottom: '20px',
-      paddingBottom: '15px',
-      borderBottom: '1px solid #eee',
-      fontSize: '1.1em',
-      fontWeight: 'bold',
-    },
-    spentAmount: {
-      color: '#dc3545',
-    },
-    receivedAmount: {
-      color: '#28a745',
-    },
-    list: {
-      listStyleType: 'none',
-      padding: 0,
-    },
-    listItem: {
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'flex-start',
-      padding: '12px 0',
-      borderBottom: '1px solid #f2f2f2',
-      gap: '10px',
-    },
-    categoryMainInfo: {
-      display: 'flex',
-      justifyContent: 'space-between',
-      width: '100%',
-      alignItems: 'center',
-    },
-    categoryNameInfo: {
-      display: 'flex',
-      alignItems: 'center',
-      gap: '8px',
-    },
-    emoji: {
-      fontSize: '1.2em',
-    },
-    customTag: {
-      fontSize: '0.8em',
-      color: '#888',
-      backgroundColor: '#e9ecef',
-      padding: '3px 6px',
-      borderRadius: '3px',
-      marginLeft: '5px',
-    },
-    amounts: {
-      display: 'flex',
-      flexDirection: 'column',
-      textAlign: 'right',
-      fontSize: '0.95em',
-    },
-    itemSpent: {
-      color: '#dc3545',
-    },
-    itemReceived: {
-      color: '#28a745',
-    },
-    itemNet: (netValue) => ({
-      fontWeight: 'bold',
-      color: netValue >= 0 ? '#28a745' : '#dc3545',
-    }),
-    limitSection: {
-      display: 'flex',
-      alignItems: 'center',
-      gap: '10px',
-      width: '100%',
-      backgroundColor: '#f9f9f9',
-      padding: '8px 10px',
-      borderRadius: '5px',
-      border: '1px solid #eee',
-    },
-    limitLabel: {
-      fontWeight: 'bold',
-      fontSize: '0.9em',
-      color: '#555',
-      minWidth: '70px',
-    },
-    limitInput: {
-      flexGrow: 1,
-      padding: '6px',
-      border: '1px solid #ddd',
-      borderRadius: '4px',
-      fontSize: '0.9em',
-      maxWidth: '150px',
-    },
-    setLimitButton: {
-      backgroundColor: '#007bff',
-      color: 'white',
-      border: 'none',
-      borderRadius: '4px',
-      padding: '6px 12px',
-      cursor: 'pointer',
-      fontSize: '0.9em',
-      fontWeight: 'bold',
-      marginLeft: 'auto',
-    },
-    note: {
-      fontSize: '0.85em',
-      color: '#666',
-      marginTop: '20px',
-      textAlign: 'center',
-      fontStyle: 'italic',
-    },
-    message: {
-      marginTop: '10px',
-      fontWeight: 'bold',
-      textAlign: 'center',
-    },
-    successMessage: {
-      color: '#28a745',
-    },
-    errorMessage: {
-      color: '#dc3545',
-    },
-    chartsContainer: {
-      backgroundColor: '#fff',
-      padding: '25px',
-      borderRadius: '12px',
-      boxShadow: '0 4px 20px rgba(0, 0, 0, 0.08)',
-      marginTop: '30px',
-      marginBottom: '30px',
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      gap: '30px',
-    },
-    chartSectionTitle: {
-      color: '#333',
-      fontSize: '1.8em',
-      marginBottom: '15px',
-      borderBottom: '2px solid #007bff',
-      paddingBottom: '10px',
-      width: '100%',
-      textAlign: 'center',
-    },
-    chartWrapper: {
-      width: '100%',
-      maxWidth: '600px',
-      height: '400px',
-      padding: '10px',
-    },
-    loadingCharts: {
-      fontSize: '1.2em',
-      color: '#666',
-      textAlign: 'center',
-      padding: '20px',
-    },
-    errorCharts: {
-      fontSize: '1.2em',
-      color: 'red',
-      textAlign: 'center',
-      padding: '20px',
-    },
-    noChartsData: {
-      fontSize: '1.2em',
-      color: '#888',
-      textAlign: 'center',
-      padding: '20px',
-      fontStyle: 'italic',
-    },
-    noSpendingNote: {
-      fontSize: '0.85em',
-      color: '#666',
-      marginTop: '10px',
-      textAlign: 'center',
-      fontStyle: 'italic',
-    },
-    navigation: {
-      display: 'flex',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      width: '100%',
-      maxWidth: '600px',
-      marginBottom: '20px',
-      backgroundColor: '#f0f4f8',
-      padding: '10px 20px',
-      borderRadius: '8px',
-      boxShadow: '0 2px 5px rgba(0,0,0,0.05)',
-    },
-    navButton: {
-      backgroundColor: '#007bff',
-      color: 'white',
-      border: 'none',
-      borderRadius: '5px',
-      padding: '8px 15px',
-      cursor: 'pointer',
-      fontSize: '0.9em',
-      fontWeight: 'bold',
-      transition: 'background-color 0.3s ease',
-      '&:disabled': {
-        backgroundColor: '#cccccc',
-        cursor: 'not-allowed',
-      }
-    },
-    currentMonthDisplay: {
-      fontSize: '1.1em',
-      fontWeight: 'bold',
-      color: '#333',
-    }
+  const save = async (next) => {
+    setBusy(true);
+    if (await onSave(name, next)) setEditing(false);
+    setBusy(false);
   };
-
-  useEffect(() => {
-    const initialLimits = {};
-    analysisData.forEach(cat => {
-      initialLimits[cat.name] = cat.limit > 0 ? cat.limit.toString() : '';
-    });
-    setLimitInput(initialLimits);
-  }, [analysisData]);
-
-  const fetchMonthlySpendingData = useCallback(async () => {
-    setLoadingCharts(true);
-    setErrorCharts(null);
-    try {
-      const response = await getMonthlySpendingAnalytics(userId);
-      const sortedData = [...response].sort((a, b) => {
-        if (a.year !== b.year) return a.year - b.year;
-        return a.month - b.month;
-      });
-      setMonthlySpendingData(sortedData);
-      if (sortedData.length > 0) {
-        setCurrentMonthIndex(sortedData.length - 1);
-      } else {
-        setCurrentMonthIndex(0);
-      }
-    } catch (err) {
-      setErrorCharts(err.response?.data?.msg || 'Failed to fetch spending data for charts.');
-      console.error("Error fetching analytics for charts:", err);
-    } finally {
-      setLoadingCharts(false);
-    }
-  }, [userId]);
-
-  useEffect(() => {
-    if (userId) {
-      fetchMonthlySpendingData();
-    }
-  }, [userId, onRefreshAnalysis, fetchMonthlySpendingData]);
-
-  const handlePrevMonth = () => {
-    setCurrentMonthIndex(prevIndex => Math.max(0, prevIndex - 1));
-  };
-
-  const handleNextMonth = () => {
-    setCurrentMonthIndex(prevIndex => Math.min(monthlySpendingData.length - 1, prevIndex + 1));
-  };
-
-  if (!analysisData || analysisData.length === 0) {
-    return <div style={styles.noData}>No analysis data available yet. Start making transactions! 📊</div>;
-  }
-
-  const totalSpent = analysisData.reduce((sum, cat) => sum + cat.spent, 0);
-  const totalReceived = analysisData.reduce((sum, cat) => sum + cat.received, 0);
-
-  const predefinedOrder = ['Shopping', 'Groceries', 'Food', 'Rent', 'Other'];
-
-  const sortedAnalysis = [...analysisData].sort((a, b) => {
-    const aIndex = predefinedOrder.indexOf(a.name);
-    const bIndex = predefinedOrder.indexOf(b.name);
-
-    if (aIndex !== -1 && bIndex !== -1) return aIndex - bIndex;
-    if (a.type === 'predefined' && b.type === 'custom') return -1;
-    if (a.type === 'custom' && b.type === 'predefined') return 1;
-
-    return (b.spent - b.received) - (a.spent - a.received);
-  });
-
-  const categoryEmojis = {
-    'Shopping': '🛍️',
-    'Groceries': '🛒',
-    'Food': '🍔',
-    'Rent': '🏠',
-    'Other': '❓',
-    'default': '✨'
-  };
-
-  const handleLimitInputChange = (categoryName, value) => {
-    setLimitInput(prev => ({
-      ...prev,
-      [categoryName]: value,
-    }));
-  };
-
-  const handleSetLimit = async (categoryName) => {
-    setMessage('');
-    setIsSuccess(false);
-    const limitValue = limitInput[categoryName];
-    const parsedLimit = parseFloat(limitValue);
-
-    if (limitValue === '' || parsedLimit === 0) {
-      try {
-        await setCategoryLimit(userId, categoryName, 0);
-        setMessage(`Limit for "${categoryName}" removed. ✅`);
-        setIsSuccess(true);
-        onRefreshAnalysis();
-        setLimitInput(prev => ({ ...prev, [categoryName]: '' }));
-      } catch (error) {
-        setMessage(error.response?.data?.msg || `Error removing limit for ${categoryName} ❌`);
-        setIsSuccess(false);
-        console.error('Error removing limit:', error);
-      }
-      return;
-    }
-
-    if (isNaN(parsedLimit) || parsedLimit < 0) {
-      setMessage('Limit must be a non-negative number.');
-      setIsSuccess(false);
-      return;
-    }
-
-    try {
-      await setCategoryLimit(userId, categoryName, parsedLimit);
-      setMessage(`Limit for "${categoryName}" set to ₹${parsedLimit.toFixed(2)}. ✅`);
-      setIsSuccess(true);
-      onRefreshAnalysis();
-    } catch (error) {
-      setMessage(error.response?.data?.msg || `Error setting limit for ${categoryName} ❌`);
-      setIsSuccess(false);
-      console.error('Error setting limit:', error);
-    }
-  };
-
-  const currentMonthChartsData = monthlySpendingData[currentMonthIndex];
-
-  let pieChartData = {
-    labels: [],
-    datasets: [{
-      data: [],
-      backgroundColor: [],
-      borderColor: '#fff',
-      borderWidth: 1,
-    }],
-  };
-
-  const COLORS = [
-    '#FF6384', '#36A2EB', '#FFCE56', '#4BC0C0', '#9966FF', '#FF9F40',
-    '#E7E9ED', '#8AC926', '#1982C4', '#6A4C93', '#FFCA3A', '#6A994E'
-  ];
-
-  if (currentMonthChartsData && currentMonthChartsData.categories) {
-    const categoriesWithSpending = currentMonthChartsData.categories.filter(cat => cat.amount > 0);
-    if (categoriesWithSpending.length > 0) {
-        pieChartData = {
-            labels: categoriesWithSpending.map(cat => cat.category),
-            datasets: [
-                {
-                    data: categoriesWithSpending.map(cat => cat.amount),
-                    backgroundColor: categoriesWithSpending.map((_, index) => COLORS[index % COLORS.length]),
-                    borderColor: '#fff',
-                    borderWidth: 2,
-                },
-            ],
-        };
-    }
-  }
-
-  const pieChartOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: {
-        position: 'right',
-        labels: {
-          boxWidth: 20,
-          font: {
-            size: 14,
-          }
-        }
-      },
-      title: {
-        display: true,
-        text: currentMonthChartsData && currentMonthChartsData.year && currentMonthChartsData.month ? `Spending by Category for ${new Date(currentMonthChartsData.year, currentMonthChartsData.month - 1).toLocaleString('default', { month: 'long', year: 'numeric' })}` : 'Spending by Category',
-        font: {
-          size: 18,
-          weight: 'bold',
-        },
-        color: '#333',
-      },
-      tooltip: {
-        callbacks: {
-          label: function(context) {
-            let label = context.label || '';
-            if (label) {
-              label += ': ';
-            }
-            if (context.parsed !== null) {
-              const total = context.dataset.data.reduce((sum, val) => sum + val, 0);
-              const percentage = total > 0 ? ((context.parsed / total) * 100).toFixed(1) : 0;
-              label += `₹${context.parsed.toLocaleString('en-IN')} (${percentage}%)`;
-            }
-            return label;
-          }
-        }
-      }
-    },
-  };
-
 
   return (
-    <div style={styles.container}>
-      <h3>Your Spending & Receiving Analysis 📊</h3>
-      {message && (
-        <p style={isSuccess ? { ...styles.message, ...styles.successMessage } : { ...styles.message, ...styles.errorMessage }}>
-          {message}
-        </p>
+    <li className="limit-row">
+      <div className="card-head">
+        <strong className="with-icon"><CategoryIcon name={name} size={18} /> {name}</strong>
+        <small className="muted">Spent {formatMoney(spent)} this month</small>
+      </div>
+      {limit > 0 && <LimitBar spent={spent} limit={limit} />}
+      {editing ? (
+        <form className="inline-form" onSubmit={(e) => { e.preventDefault(); save(Number(value)); }}>
+          <input type="number" min="0.01" step="0.01" required autoFocus aria-label={`Limit for ${name}`} value={value} onChange={(e) => setValue(e.target.value)} />
+          <button type="submit" className="button primary small" disabled={busy}>Save</button>
+          <button type="button" className="button ghost small" onClick={() => setEditing(false)}>Cancel</button>
+        </form>
+      ) : (
+        <div className="card-head">
+          <small className={limit > 0 && spent > limit ? 'error-text' : 'muted'}>
+            {limit === 0 ? 'No limit set' : spent > limit ? `${formatMoney(spent - limit)} over ${formatMoney(limit)}` : `${formatMoney(limit - spent)} left of ${formatMoney(limit)}`}
+          </small>
+          <span>
+            <button type="button" className="link" onClick={() => { setValue(limit > 0 ? String(limit) : ''); setEditing(true); }}>
+              {limit > 0 ? 'Edit limit' : 'Set limit'}
+            </button>
+            {limit > 0 && <button type="button" className="link danger" disabled={busy} onClick={() => save(0)}>Remove</button>}
+          </span>
+        </div>
+      )}
+    </li>
+  );
+};
+
+const Kpi = ({ label, value, note, tone = '' }) => (
+  <div className="card kpi">
+    <small>{label}</small>
+    <strong className={tone}>{value}</strong>
+    <small className="muted">{note}</small>
+  </div>
+);
+
+const SpendingAnalysis = ({ userId, categories, transactions, onChanged, onManageCategories, onViewCategory }) => {
+  const [period, setPeriod] = useState('month');
+  const report = buildReport(transactions, userId, period);
+  const periodLabel = PERIODS.find((p) => p.id === period).label;
+
+  const saveLimit = async (name, limit) => {
+    try {
+      await setCategoryLimit(userId, name, limit);
+      toast.success(limit > 0 ? `${name} limit set to ${formatMoney(limit)}` : `${name} limit removed`);
+      await onChanged();
+      return true;
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not save the limit.'));
+      return false;
+    }
+  };
+
+  const download = () => {
+    const url = URL.createObjectURL(new Blob(['﻿', toCsv(report.items, userId)], { type: 'text/csv' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `paywise-report-${period}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const axis = getComputedStyle(document.documentElement).getPropertyValue('--muted').trim() || '#666';
+
+  return (
+    <div className="report">
+      <div className="report-toolbar no-print">
+        <div className="chips" role="group" aria-label="Report period">
+          {PERIODS.map((p) => (
+            <button key={p.id} type="button" className={period === p.id ? 'chip selected' : 'chip'} aria-pressed={period === p.id} onClick={() => setPeriod(p.id)}>{p.label}</button>
+          ))}
+        </div>
+        <div className="chips">
+          <button type="button" className="chip" onClick={download} disabled={report.items.length === 0}><Icon name="download" size={15} /> CSV</button>
+          <button type="button" className="chip" onClick={() => window.print()}><Icon name="print" size={15} /> Print / PDF</button>
+        </div>
+      </div>
+      <p className="print-only">PayWise report · {periodLabel} · generated {new Date().toLocaleString('en-IN')}</p>
+
+      <div className="kpis">
+        <Kpi
+          label="Total spent"
+          value={formatMoney(report.spent)}
+          note={report.change === null ? `${report.payments} payment${report.payments === 1 ? '' : 's'}` : `${report.change > 0 ? '▲' : report.change < 0 ? '▼' : ''} ${Math.abs(report.change)}% vs previous period`}
+        />
+        <Kpi label="Total received" value={formatMoney(report.received)} tone="in" note={periodLabel} />
+        <Kpi label="Net flow" value={`${report.net > 0 ? '+' : ''}${formatMoney(report.net)}`} tone={report.net < 0 ? 'out' : 'in'} note="Received minus spent" />
+        <Kpi label="Average payment" value={formatMoney(report.average)} note={report.largest ? `Largest ${formatMoney(report.largest.amount)}` : 'No payments yet'} />
+      </div>
+
+      {report.items.length === 0 ? (
+        <section className="card"><p className="empty">No transactions in this period. Choose another period or make a payment.</p></section>
+      ) : (
+        <>
+          {report.highlights.length > 0 && (
+            <ul className="highlights" aria-label="Highlights">
+              {report.highlights.map((h) => (
+                <li key={h.label} className="card highlight">
+                  <span className="action-icon soft"><Icon name={h.icon} size={20} /></span>
+                  <span className="row-main">
+                    <small>{h.label}</small>
+                    <strong>{h.value || formatMoney(h.amount)}</strong>
+                    <small>{h.note || (h.value ? formatMoney(h.amount) : 'This month so far')}</small>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <section className="card">
+            <div className="card-head">
+              <h2>Cash flow</h2>
+              <span className="key"><i className="dot" style={{ background: '#6d3bd9' }} /> Spent <i className="dot" style={{ background: '#10b981' }} /> Received</span>
+            </div>
+            <div className="trend">
+              <Bar
+                data={{
+                  labels: report.trend.map((b) => b.label),
+                  datasets: [
+                    { label: 'Spent', data: report.trend.map((b) => b.spent), backgroundColor: '#6d3bd9', borderRadius: 4, maxBarThickness: 28 },
+                    { label: 'Received', data: report.trend.map((b) => b.received), backgroundColor: '#10b981', borderRadius: 4, maxBarThickness: 28 },
+                  ],
+                }}
+                options={{
+                  maintainAspectRatio: false,
+                  interaction: { mode: 'index', intersect: false },
+                  plugins: { tooltip: money },
+                  scales: { x: { grid: { display: false }, ticks: { color: axis, maxRotation: 0, autoSkipPadding: 12 } }, y: { beginAtZero: true, ticks: { color: axis }, grid: { color: 'rgba(128,128,128,0.15)' } } },
+                }}
+              />
+            </div>
+          </section>
+
+          <div className="two">
+            <section className="card">
+              <h2>Where your money went</h2>
+              {report.categories.length === 0 ? (
+                <p className="empty">Nothing spent in this period.</p>
+              ) : (
+                <>
+                  <div className="donut">
+                    <Doughnut
+                      data={{ labels: report.categories.map((c) => c.key), datasets: [{ data: report.categories.map((c) => c.amount), backgroundColor: report.categories.map((_, i) => COLORS[i % COLORS.length]), borderWidth: 0, spacing: report.categories.length > 1 ? 3 : 0 }] }}
+                      options={{ cutout: '72%', maintainAspectRatio: false, plugins: { tooltip: { callbacks: { label: (c) => ` ${formatMoney(c.raw)}` } } } }}
+                    />
+                    <div className="donut-total"><small>Spent</small><strong>{formatMoney(report.spent)}</strong></div>
+                  </div>
+                  <ul>
+                    {report.categories.map((c, i) => (
+                      <li key={c.key}>
+                        <button type="button" className="legend-row" onClick={() => onViewCategory(c.key)} title={`See ${c.key} transactions`}>
+                          <i className="dot" style={{ background: COLORS[i % COLORS.length] }} />
+                          <span>{c.key} <small className="muted">· {c.count}</small></span>
+                          <strong>{formatMoney(c.amount)}</strong>
+                          <small className="muted">{Math.round((c.amount / report.spent) * 100)}%</small>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </section>
+
+            <section className="card">
+              <h2>Top people you paid</h2>
+              {report.payees.length === 0 ? (
+                <p className="empty">No payments in this period.</p>
+              ) : (
+                <ul>
+                  {report.payees.slice(0, 5).map((p) => (
+                    <li key={p.key} className="payee-row">
+                      <Avatar name={p.name} />
+                      <span className="row-main">
+                        <strong>{p.name}</strong>
+                        <small>{p.count} payment{p.count === 1 ? '' : 's'}</small>
+                        <span className="bar"><span className="bar-fill brand-fill" style={{ width: `${(p.amount / report.payees[0].amount) * 100}%` }} /></span>
+                      </span>
+                      <strong>{formatMoney(p.amount)}</strong>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        </>
       )}
 
-      <div style={styles.summary}>
-        <p>Total Spent: <span style={styles.spentAmount}>₹{totalSpent.toFixed(2)}</span></p>
-        <p>Total Received: <span style={styles.receivedAmount}>₹{totalReceived.toFixed(2)}</span></p>
-      </div>
-      <ul style={styles.list}>
-        {sortedAnalysis.map((cat) => {
-          const netAmount = cat.received - cat.spent;
-          return (
-            <li key={cat.name} style={styles.listItem}>
-              <div style={styles.categoryMainInfo}>
-                <div style={styles.categoryNameInfo}>
-                  <span style={styles.emoji}>{categoryEmojis[cat.name] || categoryEmojis['default']}</span>
-                  <strong>{cat.name}</strong>
-                  {cat.type === 'custom' && <span style={styles.customTag}>(Custom)</span>}
-                </div>
-                <div style={styles.amounts}>
-                  <span style={styles.itemSpent}>Spent: ₹{cat.spent.toFixed(2)}</span>
-                  <span style={styles.itemReceived}>Received: ₹{cat.received.toFixed(2)}</span>
-                  <span style={styles.itemNet(netAmount)}>
-                    Net: {netAmount >= 0 ? '+' : ''}₹{netAmount.toFixed(2)}
-                  </span>
-                </div>
-              </div>
-              <div style={styles.limitSection}>
-                <span style={styles.limitLabel}>Limit: {cat.limit > 0 ? `₹${cat.limit.toFixed(2)}` : 'No Limit'}</span>
-                <input
-                  type="number"
-                  placeholder="Set Limit (0 for no limit)"
-                  value={limitInput[cat.name] || ''}
-                  onChange={(e) => handleLimitInputChange(cat.name, e.target.value)}
-                  style={styles.limitInput}
-                  min="0"
-                />
-                <button
-                  onClick={() => handleSetLimit(cat.name)}
-                  style={styles.setLimitButton}
-                >
-                  Set
-                </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      <p style={styles.note}>Note: This analysis shows how much money has been associated with each category you've chosen when sending money, and how much you've received under those categories. Categories with zero activity are hidden unless they are predefined and have a limit set. Use the input fields to set spending limits per category.</p>
-
-      {/* Charts Section */}
-      <div style={styles.chartsContainer}>
-        <h3 style={styles.chartSectionTitle}>Monthly Spending Overview 📈</h3>
-
-        {loadingCharts ? (
-          <div style={styles.loadingCharts}>Loading spending charts...</div>
-        ) : errorCharts ? (
-          <div style={styles.errorCharts}>Error: {errorCharts}</div>
-        ) : monthlySpendingData.length > 0 ? (
-          <>
-            <div style={styles.navigation}>
-              <button
-                onClick={handlePrevMonth}
-                disabled={currentMonthIndex === 0}
-                style={styles.navButton}
-              >
-                ← Previous Month
-              </button>
-              <span style={styles.currentMonthDisplay}>
-                {/* Display current month name even if no data for it */}
-                {currentMonthChartsData && currentMonthChartsData.year && currentMonthChartsData.month ?
-                  new Date(currentMonthChartsData.year, currentMonthChartsData.month - 1).toLocaleString('default', { month: 'long', year: 'numeric' })
-                  : new Date().toLocaleString('default', { month: 'long', year: 'numeric' })} {/* Fallback to current real month */}
-              </span>
-              <button
-                onClick={handleNextMonth}
-                disabled={currentMonthIndex === monthlySpendingData.length - 1}
-                style={styles.navButton}
-              >
-                Next Month →
-              </button>
-            </div>
-
-            {currentMonthChartsData && currentMonthChartsData.categories.some(cat => cat.amount > 0) ? (
-              <div style={styles.chartWrapper}>
-                <Pie data={pieChartData} options={pieChartOptions} />
-              </div>
-            ) : (
-              <p style={styles.noSpendingNote}>
-                No spending recorded for {currentMonthChartsData && currentMonthChartsData.year && currentMonthChartsData.month ?
-                  new Date(currentMonthChartsData.year, currentMonthChartsData.month - 1).toLocaleString('default', { month: 'long', year: 'numeric' })
-                  : new Date().toLocaleString('default', { month: 'long', year: 'numeric' })}.
-              </p>
-            )}
-            {currentMonthChartsData && currentMonthChartsData.categories.some(cat => cat.amount === 0) && (
-                <p style={styles.noSpendingNote}>Note: Categories with zero spending in the current month are not shown in the pie chart.</p>
-            )}
-          </>
-        ) : (
-          <p style={styles.noChartsData}>No spending data available for charts. Make some transactions!</p>
-        )}
-      </div>
+      <section className="card no-print">
+        <div className="card-head">
+          <h2>Monthly spending limits</h2>
+          <button type="button" className="button ghost small" onClick={onManageCategories}>Manage categories</button>
+        </div>
+        <p className="muted">Limits count what you spend in the current calendar month and start again on the 1st, whatever period is chosen above.</p>
+        <ul>{sortCategories(categories).map((c) => <LimitRow key={c.name} category={c} onSave={saveLimit} />)}</ul>
+      </section>
     </div>
   );
 };

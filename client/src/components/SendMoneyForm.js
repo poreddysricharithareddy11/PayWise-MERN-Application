@@ -1,274 +1,242 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { sendMoney, getCategories } from '../api';
-import { toast } from 'react-toastify';
-import 'react-toastify/dist/ReactToastify.css';
-import CategoryManager from './CategoryManager';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { lookupRecipient, sendMoney } from '../api';
+import { amountProblem, errorMessage, formatMoney, limitState, recentPayees, requestIdFor, clearRequestId, sortCategories } from '../utils';
+import { Alert, Avatar, LimitBar, PasswordInput } from './ui';
+import { CategoryIcon, Icon } from './icons';
 
-const categoryEmojis = {
-  'Shopping': '🛍️',
-  'Groceries': '🛒',
-  'Food': '🍔',
-  'Rent': '🏠',
-  'Other': '❓',
-  'default': '✨',
-};
+const STEPS = ['Recipient', 'Amount', 'Confirm'];
 
-const SendMoneyForm = ({ senderId, onTransactionSuccess, userBalance }) => {
-  const [receiverIdentifier, setReceiverIdentifier] = useState('');
-  const [amount, setAmount] = useState('');
+const SendMoneyForm = ({ user, account, transactions, initialRecipient, initialCategory = 'Other', initialAmount = '', mode, onScan, onTransactionSuccess, onManageCategories, onDone }) => {
+  const [step, setStep] = useState(0);
+  const [identifier, setIdentifier] = useState(initialRecipient || '');
+  const [recipient, setRecipient] = useState(null);
+  const [amount, setAmount] = useState(initialAmount);
+  const [category, setCategory] = useState(initialCategory);
   const [password, setPassword] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('Other');
-  const [availableCategories, setAvailableCategories] = useState([]);
-  const [message, setMessage] = useState('');
-  const [isSuccess, setIsSuccess] = useState(false);
-  const [showCategoryManager, setShowCategoryManager] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
-  const [isSending, setIsSending] = useState(false);
-  const sendingRef = useRef(false); // blocks a second submit before React re-renders
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [receipt, setReceipt] = useState(null);
+  const busyRef = useRef(false); // blocks a second submit before React re-renders
 
-  const fetchCategories = useCallback(async () => {
-    if (senderId) {
-      try {
-        const allCategories = await getCategories(senderId);
-        const sortedCategories = [...allCategories].sort((a, b) => {
-          const order = ['Shopping', 'Groceries', 'Food', 'Rent', 'Other'];
-          const aIndex = order.indexOf(a.name);
-          const bIndex = order.indexOf(b.name);
-          if (aIndex !== -1 && bIndex !== -1) return aIndex - bIndex;
-          if (a.type === 'predefined' && b.type === 'custom') return -1;
-          if (a.type === 'custom' && b.type === 'predefined') return 1;
-          return a.name.localeCompare(b.name);
-        });
+  const categories = sortCategories(account.categories);
+  const selected = categories.find((c) => c.name === category) || categories.find((c) => c.name === 'Other');
+  const chosen = selected?.name || 'Other';
+  const value = Number(amount) || 0;
+  const problem = amountProblem(amount, account.balance);
+  const projected = (selected?.spent || 0) + value;
+  const overLimit = limitState(projected, selected?.limit) === 'over';
+  const nearLimit = limitState(projected, selected?.limit) === 'near';
+  const payees = recentPayees(transactions, user.userId);
 
-        setAvailableCategories(sortedCategories);
-        if (!sortedCategories.some(cat => cat.name === selectedCategory)) {
-          setSelectedCategory('Other');
-        }
-      } catch (error) {
-        console.error('Error fetching categories:', error);
-        setMessage('Error fetching categories.');
-      }
-    }
-  }, [senderId, selectedCategory]);
-
-  useEffect(() => {
-    fetchCategories();
-  }, [fetchCategories]);
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (sendingRef.current) return;
-    setMessage('');
-    setIsSuccess(false);
-
-    if (!receiverIdentifier || !amount || !password) {
-      setMessage('Please fill in all fields.');
-      return;
-    }
-    if (isNaN(amount) || parseFloat(amount) <= 0) {
-      setMessage('Please enter a valid amount.');
-      return;
-    }
-    if (parseFloat(amount) > userBalance) {
-      setMessage('Insufficient balance.');
-      return;
-    }
-
-    const transactionData = {
-      senderId,
-      receiverIdentifier,
-      amount: parseFloat(amount),
-      password,
-      category: selectedCategory,
-    };
-
-    sendingRef.current = true;
-    setIsSending(true);
+  const findRecipient = useCallback(async (raw) => {
+    const target = raw.trim();
+    if (!target) return setError('Enter a UPI ID or phone number.');
+    setError('');
+    setBusy(true);
     try {
-      const result = await sendMoney(transactionData);
-
-      if (result.exceedsLimit) {
-        toast.warn(`Limit exceeded for ${result.exceededCategory}. Limit ₹${result.limitSet}, you're spending ₹${amount} (already spent ₹${result.spentOnCategory})`, {
-          position: 'top-right',
-          autoClose: 6000,
-          style: {
-           fontSize: '1.1rem',
-           padding: '20px',
-           minHeight: '80px',
-           borderRadius: '10px',
-  }
-        });
-      }
-
-      setMessage('Money transferred successfully! ✅');
-      setIsSuccess(true);
-      onTransactionSuccess();
-      setReceiverIdentifier('');
-      setAmount('');
-      setPassword('');
-      setSelectedCategory('Other');
-    } catch (error) {
-      console.error('Transfer error:', error);
-      const errMsg = error.response?.data?.error || error.response?.data?.msg || error.message || 'Unknown error';
-      setMessage(errMsg + ' ❌');
-      setIsSuccess(false);
+      const found = await lookupRecipient(target);
+      setIdentifier(target);
+      setRecipient(found);
+      setStep(1);
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
-      sendingRef.current = false;
-      setIsSending(false);
+      setBusy(false);
+    }
+  }, []);
+
+  // Arriving from "Pay again" skips straight to the amount
+  useEffect(() => {
+    if (initialRecipient) findRecipient(initialRecipient);
+  }, [initialRecipient, findRecipient]);
+
+  const submitPayment = async (e) => {
+    e.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError('');
+    const details = { receiverIdentifier: recipient.upiId, amount: value, category: chosen };
+    try {
+      const requestId = requestIdFor(user.userId, details);
+      const result = await sendMoney({ senderId: user.userId, ...details, password, requestId });
+      clearRequestId(user.userId);
+      setPassword('');
+      setReceipt({
+        ...result,
+        recipient,
+        overLimit: overLimit && !result.duplicate ? { category: chosen, limit: selected.limit } : null,
+        nearLimit: nearLimit && !result.duplicate ? chosen : '',
+      });
+      onTransactionSuccess();
+    } catch (err) {
+      const status = err.response?.status;
+      setError(
+        !status || status >= 500
+          ? "We couldn't confirm this payment. Check your connection and press Pay again — you won't be charged twice."
+          : errorMessage(err)
+      );
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   };
 
-  const styles = {
-    container: {
-      backgroundColor: '#fff',
-      padding: '25px',
-      borderRadius: '8px',
-      boxShadow: '0 2px 10px rgba(0,0,0,0.05)',
-      marginBottom: '30px',
-    },
-    form: {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '15px',
-    },
-    input: {
-      padding: '10px',
-      border: '1px solid #ddd',
-      borderRadius: '4px',
-      fontSize: '1em',
-    },
-    button: {
-      padding: '12px 20px',
-      backgroundColor: '#007bff',
-      color: 'white',
-      border: 'none',
-      borderRadius: '4px',
-      cursor: 'pointer',
-      fontSize: '1.1em',
-      fontWeight: 'bold',
-    },
-    successText: {
-      color: 'green',
-      marginTop: '10px',
-      textAlign: 'center',
-    },
-    errorText: {
-      color: 'red',
-      marginTop: '10px',
-      textAlign: 'center',
-    },
-    categorySelection: {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '8px',
-      marginBottom: '10px',
-    },
-    label: {
-      fontWeight: 'bold',
-      color: '#555',
-      fontSize: '0.9em',
-    },
-    select: {
-      padding: '10px',
-      border: '1px solid #ddd',
-      borderRadius: '4px',
-      fontSize: '1em',
-      backgroundColor: '#f9f9f9',
-    },
-    note: {
-      fontSize: '0.8em',
-      color: '#777',
-      fontStyle: 'italic',
-      marginTop: '5px',
-    },
+  const reset = () => {
+    setStep(0);
+    setIdentifier('');
+    setRecipient(null);
+    setAmount('');
+    setCategory('Other');
+    setPassword('');
+    setError('');
+    setReceipt(null);
   };
+
+  if (receipt) {
+    const { transaction } = receipt;
+    return (
+      <section className="card flow receipt" aria-live="polite">
+        <div className="tick"><Icon name="check" size={34} /></div>
+        <h2>Money transferred successfully!</h2>
+        <p className="big">{formatMoney(transaction.amount)}</p>
+        <p>to {receipt.recipient.name} <span className="muted">({receipt.recipient.upiId})</span></p>
+        <dl>
+          <dt>Category</dt><dd>{transaction.category}</dd>
+          <dt>When</dt><dd>{new Date(transaction.timestamp).toLocaleString('en-IN')}</dd>
+          <dt>Reference</dt><dd className="mono">{transaction._id}</dd>
+        </dl>
+        {receipt.duplicate && <Alert tone="info">This payment had already gone through, so you were not charged again.</Alert>}
+        {receipt.overLimit && (
+          <Alert tone="warning">You're now over your {formatMoney(receipt.overLimit.limit)} monthly limit for {receipt.overLimit.category}.</Alert>
+        )}
+        {receipt.nearLimit && <Alert tone="info">You've now used 80% or more of this month's {receipt.nearLimit} limit.</Alert>}
+        <div className="button-row">
+          <button type="button" className="button ghost" onClick={reset}>Send another</button>
+          <button type="button" className="button primary" onClick={onDone}>Done</button>
+        </div>
+      </section>
+    );
+  }
 
   return (
-    <div style={styles.container}>
-      <form onSubmit={handleSubmit} style={styles.form}>
-        <h3>Send Money 💸</h3>
-        <input
-          type="text"
-          placeholder="Receiver UPI ID or Phone Number"
-          value={receiverIdentifier}
-          onChange={(e) => setReceiverIdentifier(e.target.value)}
-          style={styles.input}
-          required
-        />
-        <input
-          type="number"
-          placeholder="Amount"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          style={styles.input}
-          min="0.01"
-          step="0.01"
-          required
-        />
-        <div style={styles.categorySelection}>
-          <label htmlFor="category-select" style={styles.label}>Choose Category (Optional):</label>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', width: '100%' }}>
-            <select
-              id="category-select"
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              style={{ ...styles.select, flex: 2, minWidth: 0 }}
-            >
-              {availableCategories.map((cat) => (
-                <option key={cat.name} value={cat.name}>
-                  {categoryEmojis[cat.name] || categoryEmojis['default']} {cat.name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              style={{ padding: '6px 10px', borderRadius: '4px', background: '#007bff', color: 'white', border: 'none', cursor: 'pointer', fontWeight: 'bold', flex: 1, minWidth: '120px', maxWidth: '160px', fontSize: '0.95em', whiteSpace: 'nowrap' }}
-              onClick={() => setShowCategoryManager(true)}
-            >
-              Manage Categories
-            </button>
-          </div>
-          <p style={styles.note}>
-            Want to add a new category? Click "Manage Categories".
-          </p>
-        </div>
-        <div style={{ position: 'relative', width: '100%' }}>
-          <input
-            type={showPassword ? 'text' : 'password'}
-            placeholder="Your Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            style={{ ...styles.input, paddingRight: '38px' }}
-            required
-          />
-          <span
-            onClick={() => setShowPassword((v) => !v)}
-            style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', cursor: 'pointer', fontSize: '1.2em', color: '#888', background: 'white', padding: '0 2px' }}
-            title={showPassword ? 'Hide password' : 'Show password'}
-          >
-            {showPassword ? '\ud83d\udc41\ufe0f' : '\ud83d\udc41'}
+    <section className="card flow">
+      <h2>{initialCategory !== 'Other' ? `Pay for ${initialCategory}` : 'Send money'}</h2>
+      <ol className="steps">
+        {STEPS.map((label, i) => (
+          <li key={label} className={i === step ? 'current' : i < step ? 'done' : ''} aria-current={i === step ? 'step' : undefined}>
+            <span>{i < step ? <Icon name="check" size={14} /> : i + 1}</span> {label}
+          </li>
+        ))}
+      </ol>
+
+      {step > 0 && recipient && (
+        <div className="recipient">
+          <Avatar name={recipient.name} />
+          <span className="row-main">
+            <strong>{recipient.name}</strong>
+            <small>{recipient.upiId}</small>
           </span>
-        </div>
-        
-        <button type="submit" style={styles.button} disabled={isSending}>{isSending ? 'Sending...' : 'Send Money'}</button>
-      </form>
-      
-      {message && <p style={isSuccess ? styles.successText : styles.errorText}>{message}</p>}
-      {showCategoryManager && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1000, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-          <div style={{ background: 'white', borderRadius: '12px', padding: '30px 24px', minWidth: '340px', minHeight: '220px', maxWidth: '95vw', maxHeight: '90vh', position: 'relative', boxShadow: '0 4px 24px rgba(0,0,0,0.18)' }}>
-            <button
-              onClick={() => { setShowCategoryManager(false); fetchCategories(); }}
-              style={{ position: 'absolute', top: 10, right: 10, background: 'none', border: 'none', fontSize: '1.5em', cursor: 'pointer', color: '#888' }}
-              title="Close"
-            >
-              ×
-            </button>
-            <CategoryManager userId={senderId} onClose={() => { setShowCategoryManager(false); fetchCategories(); }} />
-          </div>
+          <button type="button" className="link" disabled={busy} onClick={() => { setStep(0); setError(''); if (amount === initialAmount) setAmount(''); }}>Change</button>
         </div>
       )}
-    </div>
+
+      {step === 0 && (
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); findRecipient(identifier); }}>
+          <button type="button" className="button ghost" onClick={onScan}><Icon name="scan" size={18} /> Scan QR code</button>
+          <div className="field">
+            <label htmlFor="receiver">{mode === 'phone' ? 'Receiver phone number' : mode === 'upi' ? 'Receiver UPI ID' : 'Receiver UPI ID or phone number'}</label>
+            <input
+              id="receiver"
+              value={identifier}
+              onChange={(e) => { setIdentifier(e.target.value); setError(''); }}
+              placeholder={mode === 'phone' ? '10-digit number' : mode === 'upi' ? 'name@upi' : 'name@upi or 10-digit number'}
+              inputMode={mode === 'phone' ? 'numeric' : mode === 'upi' ? 'email' : 'text'}
+              autoComplete="off"
+              autoFocus
+            />
+          </div>
+          {payees.length > 0 && (
+            <div role="group" aria-label="Recent recipients">
+              <span className="label">Recent</span>
+              {payees.map((p) => (
+                <button key={p.upiId} type="button" className="row" disabled={busy} onClick={() => findRecipient(p.upiId)}>
+                  <Avatar name={p.name} />
+                  <span className="row-main"><strong>{p.name}</strong><small>{p.upiId}</small></span>
+                  <Icon name="next" size={16} />
+                </button>
+              ))}
+            </div>
+          )}
+          <Alert>{error}</Alert>
+          <button type="submit" className="button primary" disabled={busy}>{busy ? 'Checking…' : 'Continue'}</button>
+        </form>
+      )}
+
+      {step === 1 && (
+        <form className="stack" noValidate onSubmit={(e) => { e.preventDefault(); if (!problem) { setError(''); setStep(2); } }}>
+          <div className="field">
+            <label htmlFor="amount">Amount</label>
+            <div className="amount-input">
+              <span aria-hidden="true">₹</span>
+              <input id="amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.trim())} placeholder="0" autoComplete="off" autoFocus />
+            </div>
+            <small className={amount && problem ? 'hint error-text' : 'hint'} aria-live="polite">
+              {amount && problem ? problem : `Available: ${formatMoney(account.balance)}`}
+            </small>
+            {initialAmount && amount === initialAmount && <small className="hint">Amount filled in from the QR code. Check it before paying.</small>}
+          </div>
+          <div className="chips">
+            {[100, 500, 1000, 2000].map((quick) => (
+              <button key={quick} type="button" className="chip" disabled={quick > account.balance} onClick={() => setAmount(String(quick))}>₹{quick}</button>
+            ))}
+          </div>
+
+          <div className="field">
+            <span className="label" id="category-label">Category</span>
+            <div className="chips" role="group" aria-labelledby="category-label">
+              {categories.map((c) => (
+                <button key={c.name} type="button" className={c.name === chosen ? 'chip selected' : 'chip'} aria-pressed={c.name === chosen} onClick={() => setCategory(c.name)}>
+                  <CategoryIcon name={c.name} size={16} /> {c.name}
+                </button>
+              ))}
+              <button type="button" className="chip dashed" onClick={onManageCategories}>+ Manage</button>
+            </div>
+          </div>
+
+          {selected?.limit > 0 && (
+            <div className={overLimit ? 'limit-preview over' : 'limit-preview'}>
+              <LimitBar spent={projected} limit={selected.limit} />
+              <small>
+                {overLimit
+                  ? `This takes ${chosen} ${formatMoney(projected - selected.limit)} over its ${formatMoney(selected.limit)} limit for this month.`
+                  : `${nearLimit ? 'Close to your limit. ' : ''}${chosen}: ${formatMoney(projected)} of ${formatMoney(selected.limit)} this month after this payment.`}
+              </small>
+            </div>
+          )}
+          <button type="submit" className="button primary" disabled={Boolean(problem)}>Continue</button>
+        </form>
+      )}
+
+      {step === 2 && (
+        <form className="stack" onSubmit={submitPayment}>
+          <dl>
+            <dt>You're sending</dt><dd className="big">{formatMoney(value)}</dd>
+            <dt>Category</dt><dd>{chosen}</dd>
+            <dt>Balance after</dt><dd>{formatMoney(Math.max(0, account.balance - value))}</dd>
+          </dl>
+          {overLimit && <Alert tone="warning">This payment goes over your monthly {chosen} limit. You can still send it.</Alert>}
+          <PasswordInput id="pay-password" label="Your password" value={password} onChange={setPassword} autoComplete="current-password" autoFocus />
+          <Alert>{error}</Alert>
+          <div className="button-row">
+            <button type="button" className="button ghost" disabled={busy} onClick={() => { setStep(1); setError(''); }}>Back</button>
+            <button type="submit" className="button primary" disabled={busy || !password}>
+              {busy ? 'Sending…' : `Pay ${formatMoney(value)}`}
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
   );
 };
 

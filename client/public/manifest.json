@@ -21,7 +21,7 @@
   ],
   "start_url": ".",
   "display": "standalone",
-  "theme_color": "#007bff",
+  "theme_color": "#4a1fa8",
   "background_color": "#ffffff",
   "orientation": "portrait",
   "categories": ["finance", "business", "productivity"],

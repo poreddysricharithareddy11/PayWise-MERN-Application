@@ -17,6 +17,7 @@
 ### 💳 **Money Transfers**
 - **UPI Payments**: Send money instantly using UPI IDs
 - **Phone Number Transfers**: Transfer money using phone numbers
+- **QR Payments**: Show your PayWise QR code, or scan someone else's to pay them, with an optional preset amount
 - **Secure Transactions**: Password-protected transfers
 - **Real-time Processing**: Instant money transfers
 
@@ -27,8 +28,8 @@
 - **Category Management**: Custom and predefined categories
 
 ### 🎯 **Smart Features**
-- **Spending Limits**: Set limits for different categories
-- **Limit Alerts**: Get notified when approaching spending limits
+- **Spending Limits**: Set monthly limits for different categories
+- **Limit Alerts**: Warnings at 80% of a category's monthly limit and when it is exceeded; counting restarts each calendar month
 - **Balance Tracking**: Real-time account balance monitoring
 - **User Dashboard**: Comprehensive financial overview
 
@@ -44,7 +45,7 @@
 - **React.js**: Modern UI framework
 - **Chart.js**: Interactive data visualization
 - **Axios**: HTTP client for API calls
-- **React Router**: Client-side routing
+- **Hash-based navigation**: Screens work with the browser back button
 
 ### **Backend**
 - **Node.js**: Server-side JavaScript runtime
@@ -68,13 +69,19 @@
 - Secure user registration with validation
 - JWT-based authentication
 - Password visibility toggle
-- User profile management
+- Edit your name and change your password
 
 ### **Money Transfer System**
 - Send money via UPI ID or phone number
 - Password verification for transactions
 - Real-time balance updates
 - Transaction confirmation
+
+### **QR Payments**
+- Open **My QR code** from Home or Profile; add an amount if you want to ask for one
+- The payer taps **Scan QR**, checks the name and amount, and confirms with their password
+- The live camera works on `https` and on `localhost`. Over a plain `http` network address, take a photo of the code or choose a saved picture instead
+- Codes work only inside PayWise: they are not real UPI codes
 
 ### **Category Management**
 - Predefined categories (Shopping, Food, Rent, etc.)
@@ -85,19 +92,19 @@
 ### **Financial Analytics**
 - Monthly spending trends
 - Category-wise spending analysis
-- Interactive pie charts
+- Interactive donut and cash-flow bar charts, by period
 - Spending vs receiving comparison
 
 ### **Transaction Management**
 - Complete transaction history
 - Detailed transaction views
 - Search and filter transactions
-- Export transaction data
+- Export transaction data (CSV) and print reports to PDF
 
 ## 🚀 Getting Started
 
 ### **Prerequisites**
-- Node.js (v14 or higher)
+- Node.js (v14.20 or higher)
 - MongoDB running as a replica set, or MongoDB Atlas (money transfers use database transactions, which a standalone server does not support). For a local server, start `mongod` with `--replSet rs0`, run `rs.initiate()` once in `mongosh`, and add `?replicaSet=rs0` to `MONGO_URI`.
 - npm or yarn
 
@@ -105,7 +112,7 @@
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/yourusername/PayWise-MERN-Application.git
+   git clone https://github.com/poreddysricharithareddy11/PayWise-MERN-Application.git
    cd PayWise-MERN-Application
    ```
 
@@ -128,8 +135,11 @@
    PORT=5000
 
    # Frontend (.env file in client directory)
-   REACT_APP_API_URL=http://localhost:5000/api
+   # Needed in production. Leave unset locally: the app then uses port 5000 of the host that served it.
+   REACT_APP_API_URL=https://your-api-host/api
    ```
+
+**Viewing on a phone:** put the phone on the same Wi-Fi, set `ALLOW_LAN=true` in the server `.env`, leave `REACT_APP_API_URL` unset, and open `http://<computer-ip>:3000`. Your firewall must allow the two ports. Use test accounts only: the local connection is not encrypted.
 
 4. **Run the application**
    ```bash
@@ -170,6 +180,7 @@
   amount: Number,
   category: String,
   timestamp: Date,
+  requestId: String, // stops a retried payment being charged twice
   messages: [{
     sender: ObjectId,
     message: String,
@@ -180,24 +191,32 @@
 
 ## 🔧 API Endpoints
 
-### **Authentication**
+All endpoints except register and login need the token in the `x-auth-token` header.
+
+### **Authentication and profile**
 - `POST /api/auth/register` - User registration
-- `POST /api/auth/login` - User login
+- `POST /api/auth/login` - User login (UPI ID or phone number)
+- `GET /api/auth` - Current user
+- `PUT /api/auth/profile` - Change your name
+- `PUT /api/auth/password` - Change your password
 
 ### **Transactions**
+- `GET /api/lookup?identifier=` - Name behind a UPI ID or phone number
 - `POST /api/send` - Send money
-- `GET /api/transactions/history/:userId` - Get transaction history
-- `GET /api/transactions/:id` - Get single transaction
+- `GET /api/transactions/history/:userId` - Transaction history
+- `GET /api/transactions/:id` - Single transaction
+- `POST /api/transactions/message/:id` - Add a message to a transaction
 
-### **User Management**
-- `GET /api/balance/:userId` - Get user balance
-- `GET /api/categories/:userId` - Get user categories
+### **Balance and categories**
+- `GET /api/balance/:userId` - Balance and categories
+- `GET /api/categories/:userId` - Categories
 - `POST /api/categories/:userId` - Add category
-- `DELETE /api/categories/:userId/:categoryName` - Delete category
+- `DELETE /api/categories/:userId/:categoryName` - Delete a custom category
+- `PUT /api/categories/:userId/:categoryName/set-limit` - Set or remove a limit
 
 ### **Analytics**
-- `GET /api/analysis/:userId` - Get spending analysis
-- `GET /api/analytics/:userId/monthly-spending` - Get monthly spending data
+- `GET /api/analysis/:userId` - Totals by category
+- `GET /api/analytics/:userId/monthly-spending` - Monthly spending data
 
 ## 🌐 Deployment
 
@@ -216,20 +235,28 @@
 2. Configure network access
 3. Set up database users
 
-## 📈 Performance Features
+## 📈 Interface
 
-- **Responsive Design**: Works on all devices
-- **Fast Loading**: Optimized for performance
-- **Real-time Updates**: Live data synchronization
-- **Offline Support**: Basic offline functionality
+- **Responsive Design**: Sidebar layout on computers, bottom navigation on phones
+- **Light and dark themes**
+- **Live Updates**: Balance and history refresh while the app is open
 
 ## 🔐 Security Measures
 
-- **HTTPS**: Secure data transmission
-- **Input Validation**: Server-side validation
-- **SQL Injection Protection**: Parameterized queries
-- **XSS Protection**: Content Security Policy
-- **Rate Limiting**: API request limiting
+- **Password hashing** with bcrypt
+- **Server-side input validation**
+- **Atomic transfers** using MongoDB transactions
+- **Rate limiting** on password attempts and recipient lookups (in memory, per server process)
+- **HTTPS** is provided by the hosting platform in production; local development is plain HTTP
+
+Not yet implemented: Content Security Policy and offline support.
+
+## 🧪 Tests
+
+```bash
+cd client
+npm test
+```
 
 ## 🤝 Contributing
 
@@ -247,7 +274,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 For support and questions:
 - **Email**: support@paywise.com
-- **GitHub Issues**: [Create an issue](https://github.com/yourusername/PayWise-MERN-Application/issues)
+- **GitHub Issues**: [Create an issue](https://github.com/poreddysricharithareddy11/PayWise-MERN-Application/issues)
 
 ## 🙏 Acknowledgments
 
