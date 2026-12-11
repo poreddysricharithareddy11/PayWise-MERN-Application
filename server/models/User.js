@@ -20,6 +20,20 @@ const userSchema = new mongoose.Schema({
   // SHA-256 of the current password reset token (the token itself is only in the emailed link)
   resetTokenHash: { type: String },
   resetTokenExpires: { type: Date },
+  // Fingerprint / Face ID sign-ins (WebAuthn passkeys), one per device the user set it up on.
+  // Only the public key is kept: the fingerprint or face never leaves the device.
+  passkeys: [
+    {
+      credentialId: { type: String, required: true, index: true }, // base64url
+      publicKey: { type: String, required: true }, // base64url COSE key
+      counter: { type: Number, default: 0 },
+      transports: [String],
+      rpID: { type: String, required: true }, // the website it works on
+      label: { type: String, default: 'This device' },
+      createdAt: { type: Date, default: Date.now },
+      lastUsedAt: { type: Date },
+    },
+  ],
   balance: { type: Number, default: 0 },
   // Each user will have their own array of categories
   categories: [

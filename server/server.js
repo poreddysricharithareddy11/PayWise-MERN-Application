@@ -2,6 +2,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 require('dotenv').config();
+const { allowedOrigins } = require('./utils/origins');
 
 const app = express();
 // Behind a hosting proxy (Render), use the visitor's address rather than the proxy's
@@ -28,17 +29,9 @@ connectDB();
 
 app.use(express.json()); // For parsing application/json
 
-// Local testing from a phone: ALLOW_LAN=true also accepts pages served from private network addresses
-const LAN_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1|10(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2}):\d+$/;
-
-// CORS configuration for production
+// CORS: only the PayWise website (and local development) may call the API
 const corsOptions = {
-  origin: [
-    ...(process.env.ALLOW_LAN === 'true' ? [LAN_ORIGIN] : []),
-    'http://localhost:3000', // Local development
-    'https://pay-wise-mern-application.vercel.app', // Your actual Vercel frontend URL
-    process.env.FRONTEND_URL // Environment variable for frontend URL
-  ].filter(Boolean), // Remove undefined values
+  origin: allowedOrigins(),
   credentials: true,
   optionsSuccessStatus: 200
 };
@@ -46,6 +39,7 @@ app.use(cors(corsOptions));
 
 // Define Routes
 // Authentications routes handled by user.js
+app.use('/api/auth/biometric', require('./routes/biometric'));
 app.use('/api/auth', require('./routes/user'));
 // All other core API routes handled by api.js
 app.use('/api', require('./routes/api'));

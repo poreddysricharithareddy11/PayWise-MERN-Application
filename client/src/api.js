@@ -36,7 +36,18 @@ export const forgotPassword = (identifier) => data(api.post('/auth/forgot-passwo
 export const resetPassword = (token, password) => data(api.post('/auth/reset-password', { token, password }));
 
 export const updateProfile = (name) => data(api.put('/auth/profile', { name }));
+// proof is { password } or { biometric } (a signed fingerprint / Face ID check)
 export const verifyPassword = (password) => data(api.post('/auth/verify-password', { password }));
+export const verifyIdentity = (proof) => data(api.post('/auth/verify-password', proof));
+
+// Fingerprint / Face ID (WebAuthn passkeys)
+export const biometricDevices = () => data(api.get('/auth/biometric'));
+export const biometricRegisterOptions = (password) => data(api.post('/auth/biometric/register/options', { password }));
+export const biometricRegister = (details) => data(api.post('/auth/biometric/register', details));
+export const biometricRemove = (id) => data(api.delete(`/auth/biometric/${encodeURIComponent(id)}`));
+export const biometricLoginOptions = () => data(api.post('/auth/biometric/login/options'));
+export const biometricLogin = (details) => data(api.post('/auth/biometric/login', details));
+export const biometricConfirmOptions = () => data(api.post('/auth/biometric/confirm/options'));
 export const updateEmail = (email, password) => data(api.put('/auth/email', { email, password }));
 export const changePassword = (currentPassword, newPassword) =>
   data(api.put('/auth/password', { currentPassword, newPassword }));
@@ -57,7 +68,9 @@ export const setCategoryLimit = (userId, name, limit) =>
 
 export const getReminders = () => data(api.get('/reminders'));
 export const addReminder = (reminder) => data(api.post('/reminders', reminder));
-export const setAutopay = (id, enabled, password) => data(api.put(`/reminders/${enc(id)}/autopay`, { enabled, password }));
+// proof is the password, or { password } / { biometric }
+export const setAutopay = (id, enabled, proof) =>
+  data(api.put(`/reminders/${enc(id)}/autopay`, { enabled, ...(typeof proof === 'object' ? proof : { password: proof }) }));
 export const deleteReminder = (id) => data(api.delete(`/reminders/${enc(id)}`));
 
 export default api;

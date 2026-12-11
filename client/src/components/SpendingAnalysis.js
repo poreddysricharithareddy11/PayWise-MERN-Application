@@ -81,7 +81,7 @@ const SpendingAnalysis = ({ userId, categories, transactions, onChanged, onManag
     }
   };
 
-  const [askPassword, passwordPrompt] = usePasswordGate();
+  const [askPassword, passwordPrompt] = usePasswordGate(userId);
   const download = () => askPassword('Download CSV', () => saveFile(toCsv(report.items, userId), `paywise-report-${period}.csv`));
   const printReport = () => askPassword('Print or save as PDF', printWithPermission);
 

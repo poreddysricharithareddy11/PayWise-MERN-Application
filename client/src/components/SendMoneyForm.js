@@ -4,6 +4,7 @@ import { payeeHabits, recentDuplicate } from '../insights';
 import { amountProblem, errorMessage, formatMoney, limitState, recentPayees, requestIdFor, clearRequestId, sortCategories } from '../utils';
 import { Alert, Avatar, LimitBar, PasswordInput } from './ui';
 import { CategoryIcon, Icon } from './icons';
+import { BiometricButton } from './Biometric';
 
 const STEPS = ['Recipient', 'Amount', 'Confirm'];
 
@@ -66,8 +67,9 @@ const SendMoneyForm = ({ user, account, transactions, initialRecipient, initialC
     if (initialRecipient) findRecipient(initialRecipient);
   }, [initialRecipient, findRecipient]);
 
-  const submitPayment = async (e) => {
-    e.preventDefault();
+  // proof is { password } or, with fingerprint / Face ID, { biometric }
+  const submitPayment = async (e, proof = { password }) => {
+    e?.preventDefault();
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
@@ -75,7 +77,7 @@ const SendMoneyForm = ({ user, account, transactions, initialRecipient, initialC
     const details = { receiverIdentifier: recipient.upiId, amount: value, category: chosen };
     try {
       const requestId = requestIdFor(user.userId, details);
-      const result = await sendMoney({ senderId: user.userId, ...details, password, requestId });
+      const result = await sendMoney({ senderId: user.userId, ...details, ...proof, requestId });
       clearRequestId(user.userId);
       setPassword('');
       setReceipt({
@@ -264,6 +266,13 @@ const SendMoneyForm = ({ user, account, transactions, initialRecipient, initialC
               {busy ? 'Sending…' : `Pay ${formatMoney(value)}`}
             </button>
           </div>
+          <BiometricButton
+            userId={user.userId}
+            label={`Pay ${formatMoney(value)} with fingerprint or Face ID`}
+            disabled={busy}
+            onError={setError}
+            onProof={(proof) => submitPayment(null, proof)}
+          />
         </form>
       )}
     </section>

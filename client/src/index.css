@@ -416,6 +416,14 @@ li:last-child > .menu-item { border-bottom: 0; }
   .report-toolbar > .chips:first-child .chip { white-space: nowrap; flex: none; }
 }
 
+/* Fingerprint / Face ID */
+.biometric-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; }
+.or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 0.85rem; }
+.or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
+.device-list { list-style: none; padding: 0; margin: 0; }
+.device-list li { border-top: 1px solid var(--border); }
+.device-list li:first-child { border-top: 0; }
+
 @media print {
   :root, :root[data-theme='dark'] { --bg: #fff; --surface: #fff; --surface-2: #eee; --text: #000; --muted: #444; --border: #ccc; }
   .nav, .appbar, .no-print, .Toastify { display: none !important; }

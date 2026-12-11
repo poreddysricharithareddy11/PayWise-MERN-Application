@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import TransactionHistory from './components/TransactionHistory';
 import { printWithPermission } from './components/PasswordGate';
 
-jest.mock('./api', () => ({ verifyPassword: jest.fn() }));
+jest.mock('./api', () => ({ verifyIdentity: jest.fn() }));
 const api = require('./api');
 
 const ME = { _id: 'me', name: 'Asha', upiId: 'asha@upi' };
@@ -29,21 +29,22 @@ test('downloading a CSV asks for the password first', () => {
 });
 
 test('a wrong password does not download anything', async () => {
-  api.verifyPassword.mockRejectedValue({ response: { data: { msg: 'Incorrect password.' } } });
+  api.verifyIdentity.mockRejectedValue({ response: { data: { msg: 'Incorrect password.' } } });
   openPrompt();
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'nope' } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Continue' })); });
-  expect(screen.getByRole('alert')).toHaveTextContent('Incorrect password.');
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Incorrect password.');
   act(() => jest.runAllTimers());
   expect(URL.createObjectURL).not.toHaveBeenCalled();
 });
 
 test('the right password downloads the file', async () => {
-  api.verifyPassword.mockResolvedValue({ ok: true });
+  api.verifyIdentity.mockResolvedValue({ ok: true });
   openPrompt();
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Admin@123' } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Continue' })); });
-  expect(api.verifyPassword).toHaveBeenCalledWith('Admin@123');
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Download CSV' })).not.toBeInTheDocument());
+  expect(api.verifyIdentity).toHaveBeenCalledWith({ password: 'Admin@123' });
   act(() => jest.runAllTimers());
   expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('heading', { name: 'Download CSV' })).not.toBeInTheDocument();

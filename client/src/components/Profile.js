@@ -3,6 +3,7 @@ import { toast } from 'react-toastify';
 import { changePassword, updateEmail, updateProfile } from '../api';
 import { errorMessage } from '../utils';
 import { Alert, Avatar, Modal, PasswordInput } from './ui';
+import { BiometricSettings } from './Biometric';
 import { Icon } from './icons';
 
 const EditName = ({ user, onSaved, onClose }) => {
@@ -110,7 +111,7 @@ const ChangePassword = ({ onClose }) => {
 };
 
 const Profile = ({ user, onReminders, onMyQr, onUserChange, theme, onToggleTheme, onManageCategories, onNavigate, onLogout }) => {
-  const [editing, setEditing] = useState(''); // 'name', 'email' or 'password'
+  const [editing, setEditing] = useState(''); // 'name', 'email', 'password' or 'biometric'
   const copy = async (value, label) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -146,6 +147,7 @@ const Profile = ({ user, onReminders, onMyQr, onUserChange, theme, onToggleTheme
           {item('bell', 'Reminders and AutoPay', onReminders)}
           {item('user', 'Edit name', () => setEditing('name'))}
           {item('lock', 'Change password', () => setEditing('password'))}
+          {item('fingerprint', 'Fingerprint and Face ID', () => setEditing('biometric'))}
           {item('mail', user.email ? 'Recovery email' : 'Add recovery email', () => setEditing('email'))}
           {item('tag', 'Manage categories', onManageCategories)}
           {item('chart', 'Spending limits and reports', () => onNavigate('insights'))}
@@ -155,6 +157,7 @@ const Profile = ({ user, onReminders, onMyQr, onUserChange, theme, onToggleTheme
       </section>
       {editing === 'name' && <EditName user={user} onSaved={onUserChange} onClose={() => setEditing('')} />}
       {editing === 'password' && <ChangePassword onClose={() => setEditing('')} />}
+      {editing === 'biometric' && <BiometricSettings user={user} onClose={() => setEditing('')} />}
       {editing === 'email' && <EditEmail user={user} onSaved={onUserChange} onClose={() => setEditing('')} />}
     </div>
   );

@@ -6,6 +6,7 @@ const auth = require('../middleware/auth'); // Ensure auth middleware is importe
 const crypto = require('crypto');
 const { passwordAttempts, resetRequests } = require('../middleware/limits');
 const { sendMail } = require('../utils/mailer');
+const { confirmIdentity } = require('../services/biometric');
 
 const RESET_MINUTES = 30;
 
@@ -162,7 +163,7 @@ router.post('/login', async (req, res) => {
 router.get('/', auth, async (req, res) => {
   try {
     // Select user data but exclude the password
-    const user = await User.findById(req.user.id).select('-password -resetTokenHash -resetTokenExpires');
+    const user = await User.findById(req.user.id).select('-password -resetTokenHash -resetTokenExpires -passkeys');
     res.json(user);
   } catch (err) {
     console.error(err.message);
@@ -215,18 +216,14 @@ router.put('/password', auth, async (req, res) => {
 });
 
 // @route   POST /api/auth/verify-password
-// @desc    Confirm the signed-in user's password before a sensitive action, such as downloading statements
+// @desc    Confirm the signed-in user (password, fingerprint or Face ID) before a sensitive action, such as downloading statements
 // @access  Private
 router.post('/verify-password', auth, async (req, res) => {
-  const { password } = req.body;
-  if (typeof password !== 'string' || !password) return res.status(400).json({ msg: 'Enter your password.' });
   try {
-    if (!passwordAttempts.allow(`user:${req.user.id}`, res)) return;
     const user = await User.findById(req.user.id);
     if (!user) return res.status(404).json({ msg: 'User not found.' });
-    // 403, not 401: the session is fine, so the app must not log the user out
-    if (!(await user.matchPassword(password))) return res.status(403).json({ msg: 'Incorrect password.' });
-    passwordAttempts.reset(`user:${req.user.id}`);
+    // the password, or fingerprint / Face ID if the user set it up
+    if (!(await confirmIdentity(req, res, user, 'Enter your password.'))) return;
     res.json({ ok: true });
   } catch (err) {
     console.error(err.message);

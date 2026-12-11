@@ -5,6 +5,7 @@ import { ordinal, reminderList } from '../insights';
 import { errorMessage, formatMoney, recentPayees, sortCategories } from '../utils';
 import { Alert, Avatar, Modal, PasswordInput } from './ui';
 import { CategoryIcon, Icon } from './icons';
+import { BiometricButton } from './Biometric';
 
 const DAYS = Array.from({ length: 28 }, (_, i) => i + 1);
 
@@ -32,12 +33,13 @@ const AddReminder = ({ transactions, userId, categories, prefill, onSaved, onCan
     setBusy(false);
   };
 
-  const save = async (e) => {
-    e.preventDefault();
+  // proof is { password } or { biometric } (fingerprint / Face ID), only needed for AutoPay
+  const save = async (e, proof = { password }) => {
+    e?.preventDefault();
     setBusy(true);
     setError('');
     try {
-      await addReminder({ upiId: payee.upiId, amount: Number(amount), category, day: Number(day), ...(autopay && { autopay: true, password }) });
+      await addReminder({ upiId: payee.upiId, amount: Number(amount), category, day: Number(day), ...(autopay && { autopay: true, ...proof }) });
       toast.success(autopay ? `AutoPay set up for ${payee.name}` : `Reminder set for ${payee.name}`);
       await onSaved();
     } catch (err) {
@@ -109,6 +111,7 @@ const AddReminder = ({ transactions, userId, categories, prefill, onSaved, onCan
               If you've already paid them for {category} that month, it is skipped. You can turn AutoPay off any time.
             </small>
             <PasswordInput id="autopay-password" label="Your password, to authorise AutoPay" value={password} onChange={setPassword} autoComplete="current-password" />
+            <BiometricButton userId={userId} label="Set up AutoPay with fingerprint or Face ID" disabled={busy || !valid} onError={setError} onProof={(proof) => save(null, proof)} />
           </>
         ) : (
           <small className="hint">Off: you'll get a one-tap payment on Home when it's due, and confirm it with your password.</small>
@@ -124,16 +127,16 @@ const AddReminder = ({ transactions, userId, categories, prefill, onSaved, onCan
 };
 
 // Turning AutoPay on for an existing reminder: the user authorises it with their password
-const AutopayConfirm = ({ reminder, onDone, onCancel }) => {
+const AutopayConfirm = ({ reminder, userId, onDone, onCancel }) => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const submit = async (e) => {
-    e.preventDefault();
+  const submit = async (e, proof = { password }) => {
+    e?.preventDefault();
     setBusy(true);
     setError('');
     try {
-      await setAutopay(reminder._id, true, password);
+      await setAutopay(reminder._id, true, proof);
       toast.success(`AutoPay is on for ${reminder.name}`);
       await onDone();
     } catch (err) {
@@ -154,6 +157,7 @@ const AutopayConfirm = ({ reminder, onDone, onCancel }) => {
         <button type="button" className="button ghost" onClick={onCancel}>Cancel</button>
         <button type="submit" className="button primary" disabled={busy || !password}>Turn on AutoPay</button>
       </div>
+      <BiometricButton userId={userId} label="Turn on with fingerprint or Face ID" disabled={busy} onError={setError} onProof={(proof) => submit(null, proof)} />
     </form>
   );
 };
@@ -223,7 +227,7 @@ const Reminders = ({ reminders, transactions, userId, categories, prefill, onCha
                   )}
                 </div>
                 {confirming === r._id && !r.autopay && (
-                  <AutopayConfirm reminder={r} onDone={async () => { await onChanged(); setConfirming(''); }} onCancel={() => setConfirming('')} />
+                  <AutopayConfirm reminder={r} userId={userId} onDone={async () => { await onChanged(); setConfirming(''); }} onCancel={() => setConfirming('')} />
                 )}
               </li>
             ))}

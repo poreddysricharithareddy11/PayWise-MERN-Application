@@ -4,11 +4,12 @@ const router = express.Router();
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const auth = require('../middleware/auth');
-const { passwordAttempts, lookups } = require('../middleware/limits');
+const { lookups } = require('../middleware/limits');
 const mongoose = require('mongoose');
 
 const { PREDEFINED_CATEGORIES, TransferError, toMoney, findByIdentifier, transfer } = require('../services/transfer');
 const { runAutopay, firstPeriod } = require('../services/autopay');
+const { confirmIdentity } = require('../services/biometric');
 
 // Case-insensitive exact match for a category name
 const exactName = (name) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
@@ -58,7 +59,7 @@ router.get('/balance/:id', auth, async (req, res) => {
 // @desc Transfer money between users (monthly limit warnings are worked out by the app)
 // @access Private (via auth middleware)
 router.post('/send', auth, async (req, res) => {
-  const { senderId, receiverIdentifier, password, category, requestId } = req.body;
+  const { senderId, receiverIdentifier, category, requestId } = req.body;
   // Always do arithmetic on a number: a string amount would be concatenated onto balances
   const amount = Number(req.body.amount);
 
@@ -68,8 +69,8 @@ router.post('/send', auth, async (req, res) => {
       return res.status(403).json({ msg: 'Not authorized to perform this transfer.' });
     }
 
-    if (typeof receiverIdentifier !== 'string' || !receiverIdentifier || typeof password !== 'string' || !password) {
-      return res.status(400).json({ error: 'Receiver and password are required.' });
+    if (typeof receiverIdentifier !== 'string' || !receiverIdentifier) {
+      return res.status(400).json({ error: 'Receiver is required.' });
     }
     if (!Number.isFinite(amount) || amount <= 0) {
       return res.status(400).json({ error: 'Transfer amount must be a positive number.' });
@@ -84,11 +85,8 @@ router.post('/send', auth, async (req, res) => {
     const sender = await User.findById(senderId);
     if (!sender) return res.status(404).json({ error: 'Sender not found' });
 
-    // Password verification
-    if (!passwordAttempts.allow(`user:${req.user.id}`, res)) return;
-    const isPasswordMatch = await sender.matchPassword(password);
-    if (!isPasswordMatch) return res.status(403).json({ error: 'Incorrect password' });
-    passwordAttempts.reset(`user:${req.user.id}`);
+    // The password, or the sender's fingerprint / Face ID if they set it up
+    if (!(await confirmIdentity(req, res, sender, 'Receiver and password are required.'))) return;
 
     const result = await transfer({ senderId, receiverIdentifier, amount, category, requestId });
     res.json({ message: 'Transaction successful', ...result });
@@ -425,21 +423,14 @@ const reminderView = (r, name) => ({
   autopayStatus: r.autopayStatus, autopayNote: r.autopayNote, autopayAt: r.autopayAt,
 });
 
-// Turning AutoPay on lets the server pay without asking again, so it needs the user's password
+// Turning AutoPay on lets the server pay without asking again, so it needs the password (or fingerprint / Face ID)
 async function checkPassword(req, res) {
-  const { password } = req.body;
-  if (typeof password !== 'string' || !password) {
-    res.status(400).json({ error: 'Enter your password to turn on AutoPay.' });
-    return false;
-  }
-  if (!passwordAttempts.allow(`user:${req.user.id}`, res)) return false;
   const user = await User.findById(req.user.id);
-  if (!user || !(await user.matchPassword(password))) {
-    res.status(403).json({ error: 'Incorrect password' });
+  if (!user) {
+    res.status(404).json({ error: 'User not found' });
     return false;
   }
-  passwordAttempts.reset(`user:${req.user.id}`);
-  return true;
+  return confirmIdentity(req, res, user, 'Enter your password to turn on AutoPay.');
 }
 
 router.get('/reminders', auth, async (req, res) => {

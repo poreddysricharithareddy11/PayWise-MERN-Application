@@ -28,7 +28,7 @@ const TransactionHistory = ({ transactions, currentUserId, onOpen, initialCatego
     return groups;
   }, []);
 
-  const [askPassword, passwordPrompt] = usePasswordGate();
+  const [askPassword, passwordPrompt] = usePasswordGate(currentUserId);
   const exportCsv = () => askPassword('Download CSV', () => saveFile(toCsv(visible, currentUserId), 'paywise-transactions.csv'));
 
   return (

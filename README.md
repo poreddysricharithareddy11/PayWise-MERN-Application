@@ -43,6 +43,7 @@
 ### 🔒 **Security Features**
 - **JWT Authentication**: Secure user authentication
 - **Password Protection**: Encrypted password storage
+- **Fingerprint and Face ID**: after setting it up in Profile (with your password), log in, pay, download statements and turn on AutoPay with your fingerprint or face. It uses passkeys (WebAuthn): the phone or computer checks the finger or face and PayWise only gets a signed one-time answer, never the fingerprint or face. Only offered on devices where you set it up; the password always works too
 - **Session Management**: Secure user sessions
 - **Data Privacy**: User data protection
 
@@ -77,6 +78,7 @@
 - JWT-based authentication
 - Password visibility toggle
 - Edit your name and change your password
+- **Fingerprint and Face ID** (Profile → Fingerprint and Face ID): set up per device; see and remove the devices that have it. Needs a phone or computer with a fingerprint reader, face unlock or Windows Hello, and the site served over https (or localhost)
 - Email asked for at registration (existing accounts can add one under Profile → Recovery email)
 - **Forgot password**: enter your email, UPI ID or phone number and a one-time reset link (valid for 30 minutes) is emailed to the registered address
 
@@ -178,6 +180,7 @@
   upiId: String,
   email: String,            // where password reset links go
   password: String,
+  passkeys: [{ credentialId, publicKey, counter, transports, rpID, label, createdAt, lastUsedAt }], // fingerprint / Face ID devices (public keys only)
   resetTokenHash: String,   // SHA-256 of the current reset token; the token itself is only in the email
   resetTokenExpires: Date,
   balance: Number,
@@ -223,7 +226,7 @@
 
 ## 🔧 API Endpoints
 
-All endpoints except register, login, forgot-password and reset-password need the token in the `x-auth-token` header.
+All endpoints except register, login, the fingerprint login ones, forgot-password and reset-password need the token in the `x-auth-token` header.
 
 ### **Authentication and profile**
 - `POST /api/auth/register` - User registration
@@ -232,9 +235,19 @@ All endpoints except register, login, forgot-password and reset-password need th
 - `PUT /api/auth/profile` - Change your name
 - `PUT /api/auth/password` - Change your password
 - `PUT /api/auth/email` - Add or change your recovery email (needs your password)
-- `POST /api/auth/verify-password` - Check your password before a download (wrong password: 403, so you stay logged in)
+- `POST /api/auth/verify-password` - Check your password, or `biometric` proof, before a download (wrong password: 403, so you stay logged in)
 - `POST /api/auth/forgot-password` - Email a reset link (email, UPI ID or phone number); the answer is the same whether or not the account exists
 - `POST /api/auth/reset-password` - Set a new password with the token from the link (works once, for 30 minutes)
+
+### **Fingerprint and Face ID**
+- `GET /api/auth/biometric` - Devices with fingerprint / Face ID set up
+- `POST /api/auth/biometric/register/options` - Start setting up on this device (needs `password`)
+- `POST /api/auth/biometric/register` - Finish setting up (`{ challengeId, response, label }`)
+- `DELETE /api/auth/biometric/:id` - Remove a device
+- `POST /api/auth/biometric/login/options` and `POST /api/auth/biometric/login` - Log in with fingerprint / Face ID
+- `POST /api/auth/biometric/confirm/options` - A one-time challenge for a payment, download or AutoPay
+
+Paying (`/api/send`), downloads (`/api/auth/verify-password`) and AutoPay accept either `password` or `biometric: { challengeId, response }`. Each challenge works once, for 5 minutes, and only from the PayWise website (`FRONTEND_URL`).
 
 ### **Transactions**
 - `GET /api/lookup?identifier=` - Name behind a UPI ID or phone number
