@@ -2,7 +2,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import Login from './components/Login';
 import SendMoneyForm from './components/SendMoneyForm';
 import TransactionHistory from './components/TransactionHistory';
-import { isSetUpHere, rememberDevice } from './biometric';
+import { inAppBrowser, isSetUpHere, methodName, rememberDevice, unsupportedReason } from './biometric';
+import { BiometricOffer } from './components/Biometric';
 
 jest.mock('@simplewebauthn/browser', () => ({
   browserSupportsWebAuthn: jest.fn(() => true),
@@ -130,4 +131,54 @@ test('downloads can be confirmed with fingerprint or Face ID', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Use fingerprint or Face ID' }));
   await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(1));
   expect(api.verifyIdentity).toHaveBeenCalledWith({ biometric: { challengeId: 'ch1', response: SIGNED } });
+});
+
+describe('device wording and help', () => {
+  const realUA = navigator.userAgent;
+  const as = (ua) => Object.defineProperty(navigator, 'userAgent', { value: ua, configurable: true });
+  afterEach(() => as(realUA));
+
+  test('buttons use what the device calls it', () => {
+    as('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1');
+    expect(methodName()).toBe('Face ID');
+    as('Mozilla/5.0 (Linux; Android 14; SM-S918B) Chrome/130.0 Mobile Safari/537.36');
+    expect(methodName()).toBe('fingerprint or face unlock');
+    as('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0');
+    expect(methodName()).toBe('Windows Hello');
+  });
+
+  test('inside WhatsApp or Instagram it explains how to open Chrome', () => {
+    as('Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36 WhatsApp');
+    expect(inAppBrowser()).toBe(true);
+    expect(unsupportedReason()).toMatch(/Open in Chrome/);
+    as('Mozilla/5.0 (Linux; Android 14; SM-S918B) Chrome/130.0 Mobile Safari/537.36');
+    expect(inAppBrowser()).toBe(false);
+  });
+});
+
+describe('suggestion on Home', () => {
+  test('offered on a capable device until set up or dismissed', async () => {
+    const onSetUp = jest.fn();
+    const { unmount } = render(<BiometricOffer user={ME} onSetUp={onSetUp} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up' }));
+    expect(onSetUp).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    expect(screen.queryByRole('button', { name: 'Set up' })).not.toBeInTheDocument();
+    unmount();
+    render(<BiometricOffer user={ME} onSetUp={onSetUp} />);
+    await waitFor(() => expect(webauthn.platformAuthenticatorIsAvailable).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('button', { name: 'Set up' })).not.toBeInTheDocument();
+  });
+
+  test('not offered once set up, or when the device cannot use it', async () => {
+    webauthn.platformAuthenticatorIsAvailable.mockResolvedValue(false);
+    const { unmount } = render(<BiometricOffer user={ME} onSetUp={() => {}} />);
+    await waitFor(() => expect(webauthn.platformAuthenticatorIsAvailable).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Set up' })).not.toBeInTheDocument();
+    unmount();
+    webauthn.platformAuthenticatorIsAvailable.mockResolvedValue(true);
+    rememberDevice(ME, 'cred1');
+    render(<BiometricOffer user={ME} onSetUp={() => {}} />);
+    expect(screen.queryByRole('button', { name: 'Set up' })).not.toBeInTheDocument();
+  });
 });

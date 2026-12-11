@@ -6,6 +6,7 @@ import { errorMessage, formatMoney, recentPayees, sortCategories } from '../util
 import { Alert, Avatar, Modal, PasswordInput } from './ui';
 import { CategoryIcon, Icon } from './icons';
 import { BiometricButton } from './Biometric';
+import { methodName } from '../biometric';
 
 const DAYS = Array.from({ length: 28 }, (_, i) => i + 1);
 
@@ -111,7 +112,7 @@ const AddReminder = ({ transactions, userId, categories, prefill, onSaved, onCan
               If you've already paid them for {category} that month, it is skipped. You can turn AutoPay off any time.
             </small>
             <PasswordInput id="autopay-password" label="Your password, to authorise AutoPay" value={password} onChange={setPassword} autoComplete="current-password" />
-            <BiometricButton userId={userId} label="Set up AutoPay with fingerprint or Face ID" disabled={busy || !valid} onError={setError} onProof={(proof) => save(null, proof)} />
+            <BiometricButton userId={userId} label={`Set up AutoPay with ${methodName()}`} disabled={busy || !valid} onError={setError} onProof={(proof) => save(null, proof)} />
           </>
         ) : (
           <small className="hint">Off: you'll get a one-tap payment on Home when it's due, and confirm it with your password.</small>
@@ -157,7 +158,7 @@ const AutopayConfirm = ({ reminder, userId, onDone, onCancel }) => {
         <button type="button" className="button ghost" onClick={onCancel}>Cancel</button>
         <button type="submit" className="button primary" disabled={busy || !password}>Turn on AutoPay</button>
       </div>
-      <BiometricButton userId={userId} label="Turn on with fingerprint or Face ID" disabled={busy} onError={setError} onProof={(proof) => submit(null, proof)} />
+      <BiometricButton userId={userId} label={`Turn on with ${methodName()}`} disabled={busy} onError={setError} onProof={(proof) => submit(null, proof)} />
     </form>
   );
 };

@@ -40,6 +40,41 @@ export const biometricSupported = async () => {
   }
 };
 
+// What the device calls it, for button labels
+export const methodName = () => {
+  const ua = navigator.userAgent || '';
+  if (/iPhone|iPad/.test(ua)) return 'Face ID';
+  if (/Android/.test(ua)) return 'fingerprint or face unlock';
+  if (/Mac OS X/.test(ua)) return 'Touch ID';
+  if (/Windows/.test(ua)) return 'Windows Hello';
+  return 'fingerprint or Face ID';
+};
+
+// Opened inside WhatsApp, Instagram, Facebook and similar apps: their built-in browsers can't use passkeys
+export const inAppBrowser = () => /; wv\)|FBAN|FBAV|Instagram|Line\/|MicroMessenger|Snapchat/.test(navigator.userAgent || '');
+
+// Why fingerprint / Face ID can't be used here, and what to do about it
+export const unsupportedReason = () => {
+  const ua = navigator.userAgent || '';
+  if (inAppBrowser()) {
+    return 'You opened PayWise inside another app. Tap ⋮ or the share button, choose "Open in Chrome" (or Safari on iPhone), and set it up there.';
+  }
+  if (typeof window !== 'undefined' && window.isSecureContext === false) {
+    return 'Fingerprint and Face ID only work on the secure (https) PayWise website.';
+  }
+  if (!browserSupportsWebAuthn()) return "This browser can't use fingerprint or Face ID. Open PayWise in Chrome or Safari.";
+  if (/Android/.test(ua)) {
+    return 'Set a screen lock and a fingerprint in Settings → Security, and make sure Chrome is signed in to your Google account. Then open this again.';
+  }
+  if (/iPhone|iPad/.test(ua)) return 'Turn on Face ID in Settings → Face ID & Passcode, and iCloud Keychain in Settings → your name → iCloud. Then open this again.';
+  return 'This device has no fingerprint reader, face unlock or Windows Hello that PayWise can use. You can keep using your password.';
+};
+
+// The "set up fingerprint" suggestion on Home, once dismissed, stays hidden for that account on this device
+const offerKey = (userId) => `paywise.biometricOffer:${userId}`;
+export const offerDismissed = (userId) => localStorage.getItem(offerKey(userId)) === 'no';
+export const dismissOffer = (userId) => localStorage.setItem(offerKey(userId), 'no');
+
 export const deviceLabel = () => {
   const ua = navigator.userAgent || '';
   if (/iPhone/.test(ua)) return 'iPhone';

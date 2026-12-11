@@ -423,6 +423,10 @@ li:last-child > .menu-item { border-bottom: 0; }
 .device-list { list-style: none; padding: 0; margin: 0; }
 .device-list li { border-top: 1px solid var(--border); }
 .device-list li:first-child { border-top: 0; }
+.offer-card { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+.offer-card .offer-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 220px; min-width: 0; }
+.offer-card .offer-text small { color: var(--muted); }
+.offer-card .offer-actions { display: flex; gap: 8px; }
 
 @media print {
   :root, :root[data-theme='dark'] { --bg: #fff; --surface: #fff; --surface-2: #eee; --text: #000; --muted: #444; --border: #ccc; }

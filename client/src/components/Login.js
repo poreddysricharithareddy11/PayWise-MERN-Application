@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { login } from '../api';
-import { biometricError, biometricSupported, deviceAccounts, logInWithBiometric, rememberDevice } from '../biometric';
+import { biometricError, biometricSupported, deviceAccounts, logInWithBiometric, methodName, rememberDevice } from '../biometric';
 import { Icon } from './icons';
 import { errorMessage } from '../utils';
 import { Alert, PasswordInput } from './ui';
@@ -78,7 +78,7 @@ const Login = ({ setUser, onSwitchToRegister, onForgotPassword, initialIdentifie
         <>
           <div className="or"><span>or</span></div>
           <button type="button" className="button ghost biometric-button" disabled={busy} onClick={biometricLogin}>
-            <Icon name="fingerprint" /> Log in with fingerprint or Face ID
+            <Icon name="fingerprint" /> Log in with {methodName()}
           </button>
         </>
       )}

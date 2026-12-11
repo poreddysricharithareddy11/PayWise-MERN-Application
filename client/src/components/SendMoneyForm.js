@@ -5,6 +5,7 @@ import { amountProblem, errorMessage, formatMoney, limitState, recentPayees, req
 import { Alert, Avatar, LimitBar, PasswordInput } from './ui';
 import { CategoryIcon, Icon } from './icons';
 import { BiometricButton } from './Biometric';
+import { methodName } from '../biometric';
 
 const STEPS = ['Recipient', 'Amount', 'Confirm'];
 
@@ -268,7 +269,7 @@ const SendMoneyForm = ({ user, account, transactions, initialRecipient, initialC
           </div>
           <BiometricButton
             userId={user.userId}
-            label={`Pay ${formatMoney(value)} with fingerprint or Face ID`}
+            label={`Pay ${formatMoney(value)} with ${methodName()}`}
             disabled={busy}
             onError={setError}
             onProof={(proof) => submitPayment(null, proof)}

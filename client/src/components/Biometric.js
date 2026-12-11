@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
-import { biometricDevices, biometricRemove } from '../api';
+import { biometricDevices, biometricRemove, verifyIdentity } from '../api';
 import {
-  biometricError, biometricProof, biometricSupported, forgetDevice, isSetUpHere, setUpBiometric, thisDeviceCredential,
+  biometricError, biometricProof, biometricSupported, dismissOffer, forgetDevice, inAppBrowser, isSetUpHere, methodName,
+  offerDismissed, setUpBiometric, thisDeviceCredential, unsupportedReason,
 } from '../biometric';
 import { errorMessage } from '../utils';
 import { Alert, Modal, PasswordInput } from './ui';
@@ -25,7 +26,7 @@ export const useBiometricReady = (userId) => {
 
 // "Use fingerprint or Face ID": only shown if it is set up on this device. The password always works too.
 // onProof receives { biometric } to send to the server instead of the password.
-export const BiometricButton = ({ userId, label = 'Use fingerprint or Face ID', disabled, onProof, onError, className = 'button ghost' }) => {
+export const BiometricButton = ({ userId, label, disabled, onProof, onError, className = 'button ghost' }) => {
   const [ready, setReady] = useBiometricReady(userId);
   const [busy, setBusy] = useState(false);
   if (!ready) return null;
@@ -55,7 +56,7 @@ export const BiometricButton = ({ userId, label = 'Use fingerprint or Face ID', 
 
   return (
     <button type="button" className={`${className} biometric-button`} disabled={disabled || busy} onClick={click}>
-      <Icon name="fingerprint" /> {busy ? 'Waiting for fingerprint or Face ID…' : label}
+      <Icon name="fingerprint" /> {busy ? `Waiting for ${methodName()}…` : label || `Use ${methodName()}`}
     </button>
   );
 };
@@ -70,6 +71,8 @@ export const BiometricSettings = ({ user, onClose }) => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const method = methodName();
 
   useEffect(() => {
     biometricSupported().then(setSupported);
@@ -116,6 +119,19 @@ export const BiometricSettings = ({ user, onClose }) => {
     }
   };
 
+  // Try it straight away, so the user knows it works before they need it
+  const test = async () => {
+    setTesting(true);
+    setError('');
+    try {
+      await verifyIdentity({ biometric: await biometricProof() });
+      toast.success(`${method[0].toUpperCase()}${method.slice(1)} works. You can use it to log in, pay and download.`);
+    } catch (err) {
+      setError(biometricError(err));
+    }
+    setTesting(false);
+  };
+
   const turnOffHere = async () => {
     const mine = devices?.find((d) => d.credentialId === thisDeviceCredential(user.userId));
     if (mine) return remove(mine);
@@ -131,21 +147,23 @@ export const BiometricSettings = ({ user, onClose }) => {
           Log in, pay and download statements with your fingerprint or face instead of typing your password.
           Your phone or computer checks it; PayWise never sees your fingerprint or face. You can always use your password instead.
         </p>
-        {supported === false && !here && (
-          <Alert tone="info">This device or browser has no fingerprint or Face ID that PayWise can use. You can keep using your password.</Alert>
-        )}
+        {(inAppBrowser() || supported === false) && !here && <Alert tone="info">{unsupportedReason()}</Alert>}
         {here ? (
           <div className="autopay-box stack">
             <strong><Icon name="fingerprint" /> On for this device</strong>
-            <small className="hint">When you log in, pay or download, choose "Use fingerprint or Face ID", or type your password as usual.</small>
+            <small className="hint">When you log in, pay or download, choose the {method} button, or type your password as usual.</small>
+            <button type="button" className="button primary" disabled={testing} onClick={test}>{testing ? `Waiting for ${method}…` : 'Test it now'}</button>
             <button type="button" className="button ghost" onClick={turnOffHere}>Turn off on this device</button>
           </div>
-        ) : supported && (
+        ) : supported && !inAppBrowser() && (
           <form className="autopay-box stack" onSubmit={setUp}>
             <strong>Set up on this device</strong>
+            <small className="hint">
+              After you tap the button, your {/Android/.test(navigator.userAgent) ? 'phone asks to create a passkey: tap Continue, then use your fingerprint or face' : 'device asks to save a passkey for PayWise: confirm it'}.
+            </small>
             <PasswordInput id="biometric-password" label="Your password, to confirm it's you" value={password} onChange={setPassword} autoComplete="current-password" />
             <button type="submit" className="button primary" disabled={busy || !password}>
-              {busy ? 'Follow the steps on your device…' : 'Set up fingerprint or Face ID'}
+              {busy ? 'Follow the steps on your device…' : `Set up ${method}`}
             </button>
           </form>
         )}
@@ -168,5 +186,31 @@ export const BiometricSettings = ({ user, onClose }) => {
         )}
       </div>
     </Modal>
+  );
+};
+
+// On Home: suggest setting it up, on devices that can use it, until the user sets it up or says not now
+export const BiometricOffer = ({ user, onSetUp }) => {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    let live = true;
+    if (isSetUpHere(user.userId) || offerDismissed(user.userId) || inAppBrowser()) return undefined;
+    biometricSupported().then((ok) => live && setShow(ok));
+    return () => { live = false; };
+  }, [user.userId]);
+  if (!show) return null;
+  const method = methodName();
+  return (
+    <section className="card offer-card" aria-label={`Set up ${method}`}>
+      <span className="action-icon soft"><Icon name="fingerprint" /></span>
+      <div className="offer-text">
+        <strong>Log in and pay faster with {method}</strong>
+        <small>Use {method} instead of typing your password. Your password keeps working too.</small>
+      </div>
+      <div className="offer-actions">
+        <button type="button" className="button primary" onClick={onSetUp}>Set up</button>
+        <button type="button" className="button ghost" onClick={() => { dismissOffer(user.userId); setShow(false); }}>Not now</button>
+      </div>
+    </section>
   );
 };

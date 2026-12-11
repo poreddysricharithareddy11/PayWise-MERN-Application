@@ -43,7 +43,7 @@
 ### 🔒 **Security Features**
 - **JWT Authentication**: Secure user authentication
 - **Password Protection**: Encrypted password storage
-- **Fingerprint and Face ID**: after setting it up in Profile (with your password), log in, pay, download statements and turn on AutoPay with your fingerprint or face. It uses passkeys (WebAuthn): the phone or computer checks the finger or face and PayWise only gets a signed one-time answer, never the fingerprint or face. Only offered on devices where you set it up; the password always works too
+- **Fingerprint and Face ID**: after setting it up in Profile (with your password), log in, pay, download statements and turn on AutoPay with your fingerprint or face. It uses passkeys (WebAuthn): the phone or computer checks the finger or face and PayWise only gets a signed one-time answer, never the fingerprint or face. Only offered on devices where you set it up; the password always works too. Buttons use the device's own name (Face ID on iPhone, fingerprint or face unlock on Android, Windows Hello on Windows); Home suggests setting it up on devices that can use it, and the setup screen explains what to fix when it can't be used (for example when PayWise was opened inside WhatsApp or Instagram, or the phone has no screen lock)
 - **Session Management**: Secure user sessions
 - **Data Privacy**: User data protection
 

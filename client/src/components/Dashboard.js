@@ -17,6 +17,7 @@ import Calculator from './Calculator';
 import Reminders from './Reminders';
 import { Alert, Avatar } from './ui';
 import { Icon } from './icons';
+import { BiometricOffer, BiometricSettings } from './Biometric';
 
 // order matters on phones: the Pay button sits in the middle of the bottom bar
 const TABS = [
@@ -46,6 +47,8 @@ const Dashboard = ({ user, onUserChange, handleLogout, theme, onToggleTheme }) =
   const [assistant, setAssistant] = useState(false);
   const [reminders, setReminders] = useState([]);
   const [managingReminders, setManagingReminders] = useState(null); // null, or { prefill }
+  const [bioSettings, setBioSettings] = useState(false);
+  const [offerKey, setOfferKey] = useState(0); // remounts the suggestion after setting up
   const [chat, setChat] = useState([]); // kept while you are logged in, so closing the assistant doesn't lose it
   const seen = useRef(null); // ids of transactions already shown
   const latestRequest = useRef(0);
@@ -205,6 +208,7 @@ const Dashboard = ({ user, onUserChange, handleLogout, theme, onToggleTheme }) =
             )
           ) : (
             <>
+              {tab === 'home' && <BiometricOffer key={offerKey} user={user} onSetUp={() => setBioSettings(true)} />}
               {tab === 'home' && (
                 <Home user={user} account={monthly} transactions={transactions} onPay={pay} onScan={() => setQr('scan')} onMyQr={() => setQr('mine')} onAssistant={() => setAssistant(true)} reminders={reminders} onReminders={(prefill) => setManagingReminders({ prefill })} onPayReminder={payReminder} onInsightAction={insightAction} onOpenTransaction={setOpenTxn} onNavigate={navigate} onOpen={setOpenTxn} onThread={setThread} onManageCategories={() => setManaging(true)} />
               )}
@@ -269,6 +273,7 @@ const Dashboard = ({ user, onUserChange, handleLogout, theme, onToggleTheme }) =
         />
       )}
       {qr === 'scan' && <QrScanner onFound={scanned} onClose={() => setQr('')} />}
+      {bioSettings && <BiometricSettings user={user} onClose={() => { setBioSettings(false); setOfferKey((k) => k + 1); }} />}
       {qr === 'mine' && <MyQr user={user} transactions={transactions} onRefresh={refresh} onClose={() => setQr('')} />}
       {managingReminders && monthly && (
         <Reminders
