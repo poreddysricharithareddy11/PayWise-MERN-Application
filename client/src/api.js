@@ -36,6 +36,7 @@ export const forgotPassword = (identifier) => data(api.post('/auth/forgot-passwo
 export const resetPassword = (token, password) => data(api.post('/auth/reset-password', { token, password }));
 
 export const updateProfile = (name) => data(api.put('/auth/profile', { name }));
+export const verifyPassword = (password) => data(api.post('/auth/verify-password', { password }));
 export const updateEmail = (email, password) => data(api.put('/auth/email', { email, password }));
 export const changePassword = (currentPassword, newPassword) =>
   data(api.put('/auth/password', { currentPassword, newPassword }));

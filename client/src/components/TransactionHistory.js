@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { dayLabel, describeTransaction, formatMoney, toCsv } from '../utils';
 import { TransactionRow } from './ui';
+import { saveFile, usePasswordGate } from './PasswordGate';
 
 const TransactionHistory = ({ transactions, currentUserId, onOpen, initialCategory = '' }) => {
   const [query, setQuery] = useState('');
@@ -27,18 +28,12 @@ const TransactionHistory = ({ transactions, currentUserId, onOpen, initialCatego
     return groups;
   }, []);
 
-  const exportCsv = () => {
-    // The BOM makes Excel read the file as UTF-8
-    const url = URL.createObjectURL(new Blob(['﻿', toCsv(visible, currentUserId)], { type: 'text/csv' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'paywise-transactions.csv';
-    link.click();
-    URL.revokeObjectURL(url);
-  };
+  const [askPassword, passwordPrompt] = usePasswordGate();
+  const exportCsv = () => askPassword('Download CSV', () => saveFile(toCsv(visible, currentUserId), 'paywise-transactions.csv'));
 
   return (
     <section className="card">
+      {passwordPrompt}
       <div className="card-head">
         <h2>Transaction history</h2>
         <button type="button" className="button ghost small" onClick={exportCsv} disabled={visible.length === 0}>Export CSV</button>

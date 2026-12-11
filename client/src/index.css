@@ -424,6 +424,12 @@ li:last-child > .menu-item { border-bottom: 0; }
   .card { break-inside: avoid; box-shadow: none; }
   .print-only { display: block; font-weight: 700; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  /* Ctrl+P or the browser menu would skip the password check, so they print only this notice */
+  body:not(.print-allowed) #root { display: none !important; }
+  body:not(.print-allowed)::before {
+    content: 'To print or save a PDF, open PayWise, go to Insights and use "Print / PDF". It asks for your password first.';
+    display: block; padding: 48px; font: 16px Arial, sans-serif; color: #000;
+  }
 }
 .forgot-link { align-self: flex-end; margin-top: -6px; font-size: 0.9rem; }
 .reminder-item { border-bottom: 1px solid var(--border); padding-bottom: 10px; }

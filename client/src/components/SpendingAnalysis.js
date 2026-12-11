@@ -7,6 +7,7 @@ import { errorMessage, formatMoney, sortCategories, toCsv } from '../utils';
 import { buildReport, PERIODS } from '../reports';
 import { Avatar, LimitBar } from './ui';
 import { CategoryIcon, Icon } from './icons';
+import { printWithPermission, saveFile, usePasswordGate } from './PasswordGate';
 
 ChartJS.register(ArcElement, BarElement, CategoryScale, LinearScale, Tooltip);
 
@@ -80,14 +81,9 @@ const SpendingAnalysis = ({ userId, categories, transactions, onChanged, onManag
     }
   };
 
-  const download = () => {
-    const url = URL.createObjectURL(new Blob(['﻿', toCsv(report.items, userId)], { type: 'text/csv' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `paywise-report-${period}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-  };
+  const [askPassword, passwordPrompt] = usePasswordGate();
+  const download = () => askPassword('Download CSV', () => saveFile(toCsv(report.items, userId), `paywise-report-${period}.csv`));
+  const printReport = () => askPassword('Print or save as PDF', printWithPermission);
 
   const axis = getComputedStyle(document.documentElement).getPropertyValue('--muted').trim() || '#666';
 
@@ -101,9 +97,10 @@ const SpendingAnalysis = ({ userId, categories, transactions, onChanged, onManag
         </div>
         <div className="chips">
           <button type="button" className="chip" onClick={download} disabled={report.items.length === 0}><Icon name="download" size={15} /> CSV</button>
-          <button type="button" className="chip" onClick={() => window.print()}><Icon name="print" size={15} /> Print / PDF</button>
+          <button type="button" className="chip" onClick={printReport}><Icon name="print" size={15} /> Print / PDF</button>
         </div>
       </div>
+      {passwordPrompt}
       <p className="print-only">PayWise report · {periodLabel} · generated {new Date().toLocaleString('en-IN')}</p>
 
       <div className="kpis">

@@ -108,7 +108,7 @@
 - Complete transaction history
 - Detailed transaction views
 - Search and filter transactions
-- Export transaction data (CSV) and print reports to PDF
+- Export transaction data (CSV) and print reports to PDF. Every download asks for your password first (checked by the server); printing from the browser menu or Ctrl+P without it prints only a notice
 
 ## 🚀 Getting Started
 
@@ -232,6 +232,7 @@ All endpoints except register, login, forgot-password and reset-password need th
 - `PUT /api/auth/profile` - Change your name
 - `PUT /api/auth/password` - Change your password
 - `PUT /api/auth/email` - Add or change your recovery email (needs your password)
+- `POST /api/auth/verify-password` - Check your password before a download (wrong password: 403, so you stay logged in)
 - `POST /api/auth/forgot-password` - Email a reset link (email, UPI ID or phone number); the answer is the same whether or not the account exists
 - `POST /api/auth/reset-password` - Set a new password with the token from the link (works once, for 30 minutes)
 

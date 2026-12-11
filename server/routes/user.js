@@ -214,6 +214,26 @@ router.put('/password', auth, async (req, res) => {
   }
 });
 
+// @route   POST /api/auth/verify-password
+// @desc    Confirm the signed-in user's password before a sensitive action, such as downloading statements
+// @access  Private
+router.post('/verify-password', auth, async (req, res) => {
+  const { password } = req.body;
+  if (typeof password !== 'string' || !password) return res.status(400).json({ msg: 'Enter your password.' });
+  try {
+    if (!passwordAttempts.allow(`user:${req.user.id}`, res)) return;
+    const user = await User.findById(req.user.id);
+    if (!user) return res.status(404).json({ msg: 'User not found.' });
+    // 403, not 401: the session is fine, so the app must not log the user out
+    if (!(await user.matchPassword(password))) return res.status(403).json({ msg: 'Incorrect password.' });
+    passwordAttempts.reset(`user:${req.user.id}`);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Could not check your password.' });
+  }
+});
+
 // @route   PUT /api/auth/email
 // @desc    Add or change the email that password reset links go to (needs the current password)
 // @access  Private
