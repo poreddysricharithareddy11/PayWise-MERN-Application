@@ -25,7 +25,7 @@ export const PasswordInput = ({ id, label, value, onChange, autoComplete, autoFo
   );
 };
 
-export const Modal = ({ title, onClose, children }) => {
+export const Modal = ({ title, onClose, className = '', children }) => {
   const ref = useRef(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -43,7 +43,7 @@ export const Modal = ({ title, onClose, children }) => {
 
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
+      <div className={`modal ${className}`.trim()} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
         <div className="modal-head">
           <h2>{title}</h2>
           <button type="button" className="icon-button" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>

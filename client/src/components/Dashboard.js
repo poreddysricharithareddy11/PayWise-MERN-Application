@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
-import { getBalance, getTransactions } from '../api';
+import { getBalance, getReminders, getTransactions, setCategoryLimit } from '../api';
 import { errorMessage, formatMoney, withMonthlySpent } from '../utils';
 import Home from './Home';
 import SendMoneyForm from './SendMoneyForm';
@@ -12,6 +12,9 @@ import PayeeThread from './PayeeThread';
 import Profile from './Profile';
 import QrScanner from './QrScanner';
 import MyQr from './MyQr';
+import Assistant from './Assistant';
+import Calculator from './Calculator';
+import Reminders from './Reminders';
 import { Alert, Avatar } from './ui';
 import { Icon } from './icons';
 
@@ -21,6 +24,7 @@ const TABS = [
   { id: 'insights', label: 'Insights', icon: 'chart' },
   { id: 'send', label: 'Pay', icon: 'send' },
   { id: 'history', label: 'History', icon: 'history' },
+  { id: 'calculator', label: 'Calculator', icon: 'calc' },
   { id: 'profile', label: 'Profile', icon: 'user' },
 ];
 const tabFromHash = () => {
@@ -39,13 +43,18 @@ const Dashboard = ({ user, onUserChange, handleLogout, theme, onToggleTheme }) =
   const [openTxn, setOpenTxn] = useState(null);
   const [managing, setManaging] = useState(false);
   const [qr, setQr] = useState(''); // 'scan' or 'mine'
+  const [assistant, setAssistant] = useState(false);
+  const [reminders, setReminders] = useState([]);
+  const [managingReminders, setManagingReminders] = useState(null); // null, or { prefill }
+  const [chat, setChat] = useState([]); // kept while you are logged in, so closing the assistant doesn't lose it
   const seen = useRef(null); // ids of transactions already shown
   const latestRequest = useRef(0);
 
   const refresh = useCallback(async () => {
     const request = ++latestRequest.current;
     try {
-      const [nextAccount, history] = await Promise.all([getBalance(user.userId), getTransactions(user.userId)]);
+      // reminders are optional: an older server without them must not break the app
+      const [nextAccount, history, nextReminders] = await Promise.all([getBalance(user.userId), getTransactions(user.userId), getReminders().catch(() => [])]);
       if (request !== latestRequest.current) return; // a newer refresh has already started
       if (seen.current) {
         history
@@ -55,6 +64,7 @@ const Dashboard = ({ user, onUserChange, handleLogout, theme, onToggleTheme }) =
       seen.current = new Set(history.map((t) => t._id));
       setAccount(nextAccount);
       setTransactions(history);
+      setReminders(nextReminders);
       setError('');
     } catch (err) {
       if (request === latestRequest.current) setError(errorMessage(err, 'Could not load your account.'));
@@ -97,13 +107,43 @@ const Dashboard = ({ user, onUserChange, handleLogout, theme, onToggleTheme }) =
 
   const scanned = ({ upiId, amount }) => {
     setQr('');
-    pay({ recipient: upiId, amount });
+    pay({ recipient: upiId, amount, amountNote: 'Amount filled in from the QR code. Check it before paying.' });
   };
 
   // what the limit screens see: this month's spending per category
   const monthly = account && { ...account, categories: withMonthlySpent(account.categories, transactions, user.userId) };
 
-  const heading = { home: `Hello, ${user.name.split(' ')[0]}`, insights: 'Reports and insights', send: 'Pay', history: 'History', profile: 'Profile' }[tab];
+  const payReminder = (r) =>
+    pay({ recipient: r.upiId, amount: String(r.amount), category: r.category, amountNote: `Amount filled in from your reminder for ${r.name}.` });
+
+  const applyLimit = async (category, amount) => {
+    try {
+      await setCategoryLimit(user.userId, category, amount);
+      toast.success(amount > 0 ? `${category} limit set to ${formatMoney(amount)}` : `${category} limit removed`);
+      await refresh();
+      return true;
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not save the limit.'));
+      return false;
+    }
+  };
+
+  // one-tap suggestions on Home
+  const insightAction = async (action) => {
+    if (action.type === 'limit') return applyLimit(action.category, action.amount);
+    if (action.type === 'reminder') setManagingReminders({ prefill: action.reminder });
+    return false;
+  };
+
+  // things the assistant prepares: it never pays or changes anything without your confirmation
+  const assistantAction = async (action) => {
+    if (action.type === 'limit') return applyLimit(action.category, action.amount);
+    setAssistant(false);
+    pay({ recipient: action.recipient, amount: action.amount, category: action.category, amountNote: 'Amount filled in from your request to the assistant. Check it before paying.' });
+    return true;
+  };
+
+  const heading = { home: `Hello, ${user.name.split(' ')[0]}`, insights: 'Reports and insights', send: 'Pay', history: 'History', calculator: 'Calculator', profile: 'Profile' }[tab];
 
   return (
     <div className="shell">
@@ -138,6 +178,9 @@ const Dashboard = ({ user, onUserChange, handleLogout, theme, onToggleTheme }) =
           <button type="button" className="appbar-button" onClick={onToggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
             <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
           </button>
+          <button type="button" className="appbar-button help" onClick={() => setAssistant(true)} aria-label="Ask PayWise assistant">
+            <Icon name="help" />
+          </button>
         </header>
 
         <main className="content" key={tab}>
@@ -158,7 +201,7 @@ const Dashboard = ({ user, onUserChange, handleLogout, theme, onToggleTheme }) =
           ) : (
             <>
               {tab === 'home' && (
-                <Home user={user} account={monthly} transactions={transactions} onPay={pay} onScan={() => setQr('scan')} onMyQr={() => setQr('mine')} onNavigate={navigate} onOpen={setOpenTxn} onThread={setThread} onManageCategories={() => setManaging(true)} />
+                <Home user={user} account={monthly} transactions={transactions} onPay={pay} onScan={() => setQr('scan')} onMyQr={() => setQr('mine')} onAssistant={() => setAssistant(true)} reminders={reminders} onReminders={(prefill) => setManagingReminders({ prefill })} onPayReminder={payReminder} onInsightAction={insightAction} onOpenTransaction={setOpenTxn} onNavigate={navigate} onOpen={setOpenTxn} onThread={setThread} onManageCategories={() => setManaging(true)} />
               )}
               {tab === 'send' && (
                 <SendMoneyForm
@@ -168,6 +211,7 @@ const Dashboard = ({ user, onUserChange, handleLogout, theme, onToggleTheme }) =
                   transactions={transactions}
                   initialRecipient={payment.recipient}
                   initialAmount={payment.amount}
+                  initialAmountNote={payment.amountNote}
                   onScan={() => setQr('scan')}
                   initialCategory={payment.category}
                   mode={payment.mode}
@@ -176,6 +220,7 @@ const Dashboard = ({ user, onUserChange, handleLogout, theme, onToggleTheme }) =
                   onDone={() => navigate('home')}
                 />
               )}
+              {tab === 'calculator' && <Calculator onPay={pay} />}
               {tab === 'history' && (
                 <TransactionHistory key={historyCategory} initialCategory={historyCategory} transactions={transactions} currentUserId={user.userId} onOpen={setOpenTxn} />
               )}
@@ -190,7 +235,7 @@ const Dashboard = ({ user, onUserChange, handleLogout, theme, onToggleTheme }) =
                 />
               )}
               {tab === 'profile' && (
-                <Profile user={user} onMyQr={() => setQr('mine')} onUserChange={onUserChange} theme={theme} onToggleTheme={onToggleTheme} onManageCategories={() => setManaging(true)} onNavigate={navigate} onLogout={handleLogout} />
+                <Profile user={user} onReminders={() => setManagingReminders({})} onMyQr={() => setQr('mine')} onUserChange={onUserChange} theme={theme} onToggleTheme={onToggleTheme} onManageCategories={() => setManaging(true)} onNavigate={navigate} onLogout={handleLogout} />
               )}
             </>
           )}
@@ -208,8 +253,29 @@ const Dashboard = ({ user, onUserChange, handleLogout, theme, onToggleTheme }) =
           onPayAgain={(upiId) => { setOpenTxn(null); pay({ recipient: upiId }); }}
         />
       )}
+      {assistant && monthly && (
+        <Assistant
+          data={{ transactions, userId: user.userId, categories: monthly.categories, balance: monthly.balance }}
+          messages={chat}
+          onMessages={setChat}
+          onOpenTransaction={(id) => { setAssistant(false); setOpenTxn(id); }}
+          onAction={assistantAction}
+          onClose={() => setAssistant(false)}
+        />
+      )}
       {qr === 'scan' && <QrScanner onFound={scanned} onClose={() => setQr('')} />}
       {qr === 'mine' && <MyQr user={user} transactions={transactions} onRefresh={refresh} onClose={() => setQr('')} />}
+      {managingReminders && monthly && (
+        <Reminders
+          reminders={reminders}
+          transactions={transactions}
+          userId={user.userId}
+          categories={monthly.categories}
+          prefill={managingReminders.prefill}
+          onChanged={refresh}
+          onClose={() => setManagingReminders(null)}
+        />
+      )}
       {managing && account && (
         <CategoryManager userId={user.userId} categories={account.categories} onChanged={refresh} onClose={() => setManaging(false)} />
       )}

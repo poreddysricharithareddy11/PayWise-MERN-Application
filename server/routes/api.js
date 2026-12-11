@@ -513,5 +513,76 @@ router.get('/analytics/:userId/monthly-spending', auth, async (req, res) => {
     }
 });
 
+// @route GET /api/reminders
+// @desc The user's monthly payment reminders, with the payee's current name
+// @access Private
+router.get('/reminders', auth, async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id).select('reminders');
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const payees = await User.find({ upiId: { $in: user.reminders.map((r) => r.upiId) } }).select('name upiId');
+    const names = new Map(payees.map((p) => [p.upiId, p.name]));
+    res.json(user.reminders.map((r) => ({ _id: r._id, upiId: r.upiId, name: names.get(r.upiId) || r.upiId, amount: r.amount, category: r.category, day: r.day })));
+  } catch (err) {
+    console.error('Server error fetching reminders:', err.message);
+    res.status(500).json({ error: 'Could not load your reminders.' });
+  }
+});
+
+// @route POST /api/reminders
+// @desc Add a monthly payment reminder
+// @access Private
+router.post('/reminders', auth, async (req, res) => {
+  const { upiId, category } = req.body;
+  const amount = Number(req.body.amount);
+  const day = Number(req.body.day);
+  try {
+    if (typeof upiId !== 'string' || !upiId.trim()) return res.status(400).json({ error: 'Choose who to pay.' });
+    if (!Number.isFinite(amount) || amount <= 0 || toMoney(amount) !== amount) {
+      return res.status(400).json({ error: 'Amount must be more than zero, with at most 2 decimal places.' });
+    }
+    if (!Number.isInteger(day) || day < 1 || day > 28) return res.status(400).json({ error: 'Choose a day between 1 and 28.' });
+    if (category !== undefined && (typeof category !== 'string' || category.length > 30)) return res.status(400).json({ error: 'Invalid category.' });
+
+    const payee = await findByIdentifier(upiId.trim());
+    if (!payee) return res.status(404).json({ error: 'No PayWise account found for that UPI ID or phone number.' });
+    if (payee.id === req.user.id) return res.status(400).json({ error: 'You cannot set a reminder to pay yourself.' });
+
+    // at most 20 reminders, and one per payee and day
+    const user = await User.findOneAndUpdate(
+      {
+        _id: req.user.id,
+        'reminders.19': { $exists: false },
+        reminders: { $not: { $elemMatch: { upiId: payee.upiId, day } } },
+      },
+      { $push: { reminders: { upiId: payee.upiId, amount, category: (category || 'Other').trim() || 'Other', day } } },
+      { new: true }
+    );
+    if (!user) return res.status(400).json({ error: 'You already have a reminder for that person on that day, or 20 reminders in total.' });
+    const added = user.reminders[user.reminders.length - 1];
+    res.status(201).json({ _id: added._id, upiId: added.upiId, name: payee.name, amount: added.amount, category: added.category, day: added.day });
+  } catch (err) {
+    console.error('Server error adding reminder:', err.message);
+    res.status(500).json({ error: 'Could not save the reminder.' });
+  }
+});
+
+// @route DELETE /api/reminders/:id
+// @desc Remove one of the user's reminders
+// @access Private
+router.delete('/reminders/:id', auth, async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Reminder not found.' });
+    const user = await User.findOneAndUpdate(
+      { _id: req.user.id, 'reminders._id': req.params.id },
+      { $pull: { reminders: { _id: req.params.id } } }
+    );
+    if (!user) return res.status(404).json({ error: 'Reminder not found.' });
+    res.json({ message: 'Reminder removed' });
+  } catch (err) {
+    console.error('Server error removing reminder:', err.message);
+    res.status(500).json({ error: 'Could not remove the reminder.' });
+  }
+});
 
 module.exports = router;

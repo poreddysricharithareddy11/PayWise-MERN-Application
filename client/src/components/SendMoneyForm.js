@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { lookupRecipient, sendMoney } from '../api';
+import { payeeHabits, recentDuplicate } from '../insights';
 import { amountProblem, errorMessage, formatMoney, limitState, recentPayees, requestIdFor, clearRequestId, sortCategories } from '../utils';
 import { Alert, Avatar, LimitBar, PasswordInput } from './ui';
 import { CategoryIcon, Icon } from './icons';
 
 const STEPS = ['Recipient', 'Amount', 'Confirm'];
 
-const SendMoneyForm = ({ user, account, transactions, initialRecipient, initialCategory = 'Other', initialAmount = '', mode, onScan, onTransactionSuccess, onManageCategories, onDone }) => {
+const SendMoneyForm = ({ user, account, transactions, initialRecipient, initialCategory = 'Other', initialAmount = '', initialAmountNote = '', mode, onScan, onTransactionSuccess, onManageCategories, onDone }) => {
   const [step, setStep] = useState(0);
   const [identifier, setIdentifier] = useState(initialRecipient || '');
   const [recipient, setRecipient] = useState(null);
@@ -17,6 +18,10 @@ const SendMoneyForm = ({ user, account, transactions, initialRecipient, initialC
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState(null);
   const busyRef = useRef(false); // blocks a second submit before React re-renders
+  const [habit, setHabit] = useState(undefined); // what you usually pay this person; null if you never have
+  const [autoCategory, setAutoCategory] = useState('');
+  const touched = useRef(false); // true once you pick a category yourself
+  const latest = useRef({});
 
   const categories = sortCategories(account.categories);
   const selected = categories.find((c) => c.name === category) || categories.find((c) => c.name === 'Other');
@@ -27,6 +32,9 @@ const SendMoneyForm = ({ user, account, transactions, initialRecipient, initialC
   const overLimit = limitState(projected, selected?.limit) === 'over';
   const nearLimit = limitState(projected, selected?.limit) === 'near';
   const payees = recentPayees(transactions, user.userId);
+  latest.current = { transactions, userId: user.userId, categories, initialCategory };
+  const usual = (habit?.amounts || []).filter((a) => a <= account.balance);
+  const duplicate = step === 2 && recipient ? recentDuplicate(transactions, user.userId, recipient.upiId, value) : null;
 
   const findRecipient = useCallback(async (raw) => {
     const target = raw.trim();
@@ -35,6 +43,14 @@ const SendMoneyForm = ({ user, account, transactions, initialRecipient, initialC
     setBusy(true);
     try {
       const found = await lookupRecipient(target);
+      const { transactions: history, userId, categories: names, initialCategory: preset } = latest.current;
+      const known = payeeHabits(history, userId, found.upiId);
+      setHabit(known);
+      // use the category you usually pay this person for, unless you chose one already
+      if (!touched.current && preset === 'Other' && known && names.some((c) => c.name === known.category)) {
+        setCategory(known.category);
+        setAutoCategory(known.category);
+      }
       setIdentifier(target);
       setRecipient(found);
       setStep(1);
@@ -88,6 +104,9 @@ const SendMoneyForm = ({ user, account, transactions, initialRecipient, initialC
     setRecipient(null);
     setAmount('');
     setCategory('Other');
+    setHabit(undefined);
+    setAutoCategory('');
+    touched.current = false;
     setPassword('');
     setError('');
     setReceipt(null);
@@ -175,6 +194,7 @@ const SendMoneyForm = ({ user, account, transactions, initialRecipient, initialC
 
       {step === 1 && (
         <form className="stack" noValidate onSubmit={(e) => { e.preventDefault(); if (!problem) { setError(''); setStep(2); } }}>
+          {habit === null && <Alert tone="info">You haven't paid {recipient.name} before. Check that the name and UPI ID above are right.</Alert>}
           <div className="field">
             <label htmlFor="amount">Amount</label>
             <div className="amount-input">
@@ -184,24 +204,29 @@ const SendMoneyForm = ({ user, account, transactions, initialRecipient, initialC
             <small className={amount && problem ? 'hint error-text' : 'hint'} aria-live="polite">
               {amount && problem ? problem : `Available: ${formatMoney(account.balance)}`}
             </small>
-            {initialAmount && amount === initialAmount && <small className="hint">Amount filled in from the QR code. Check it before paying.</small>}
+            {initialAmount && amount === initialAmount && <small className="hint">{initialAmountNote || 'Amount filled in. Check it before paying.'}</small>}
           </div>
           <div className="chips">
-            {[100, 500, 1000, 2000].map((quick) => (
+            {usual.map((quick) => (
+              <button key={`usual-${quick}`} type="button" className="chip usual" title={`You've paid ${recipient.name} this before`} onClick={() => setAmount(String(quick))}>{formatMoney(quick)}</button>
+            ))}
+            {[100, 500, 1000, 2000].filter((quick) => !usual.includes(quick)).map((quick) => (
               <button key={quick} type="button" className="chip" disabled={quick > account.balance} onClick={() => setAmount(String(quick))}>₹{quick}</button>
             ))}
           </div>
+          {usual.length > 0 && <small className="hint">Highlighted: amounts you've paid {recipient.name} before.</small>}
 
           <div className="field">
             <span className="label" id="category-label">Category</span>
             <div className="chips" role="group" aria-labelledby="category-label">
               {categories.map((c) => (
-                <button key={c.name} type="button" className={c.name === chosen ? 'chip selected' : 'chip'} aria-pressed={c.name === chosen} onClick={() => setCategory(c.name)}>
+                <button key={c.name} type="button" className={c.name === chosen ? 'chip selected' : 'chip'} aria-pressed={c.name === chosen} onClick={() => { touched.current = true; setAutoCategory(''); setCategory(c.name); }}>
                   <CategoryIcon name={c.name} size={16} /> {c.name}
                 </button>
               ))}
               <button type="button" className="chip dashed" onClick={onManageCategories}>+ Manage</button>
             </div>
+            {autoCategory && autoCategory === chosen && <small className="hint">Chosen because that's what you usually pay {recipient.name} for. Change it if this payment is different.</small>}
           </div>
 
           {selected?.limit > 0 && (
@@ -225,6 +250,11 @@ const SendMoneyForm = ({ user, account, transactions, initialRecipient, initialC
             <dt>Category</dt><dd>{chosen}</dd>
             <dt>Balance after</dt><dd>{formatMoney(Math.max(0, account.balance - value))}</dd>
           </dl>
+          {duplicate && (
+            <Alert tone="warning">
+              You paid {recipient.name} {formatMoney(duplicate.amount)} {(() => { const m = Math.max(1, Math.round((Date.now() - new Date(duplicate.timestamp)) / 60000)); return `about ${m} minute${m === 1 ? '' : 's'} ago`; })()}. Only go ahead if you mean to pay again.
+            </Alert>
+          )}
           {overLimit && <Alert tone="warning">This payment goes over your monthly {chosen} limit. You can still send it.</Alert>}
           <PasswordInput id="pay-password" label="Your password" value={password} onChange={setPassword} autoComplete="current-password" autoFocus />
           <Alert>{error}</Alert>

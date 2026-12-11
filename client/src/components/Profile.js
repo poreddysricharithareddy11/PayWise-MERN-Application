@@ -73,7 +73,7 @@ const ChangePassword = ({ onClose }) => {
   );
 };
 
-const Profile = ({ user, onMyQr, onUserChange, theme, onToggleTheme, onManageCategories, onNavigate, onLogout }) => {
+const Profile = ({ user, onReminders, onMyQr, onUserChange, theme, onToggleTheme, onManageCategories, onNavigate, onLogout }) => {
   const [editing, setEditing] = useState(''); // 'name' or 'password'
   const copy = async (value, label) => {
     try {
@@ -106,6 +106,7 @@ const Profile = ({ user, onMyQr, onUserChange, theme, onToggleTheme, onManageCat
       <section className="card">
         <ul>
           {item('qr', 'My QR code', onMyQr)}
+          {item('bell', 'Payment reminders', onReminders)}
           {item('user', 'Edit name', () => setEditing('name'))}
           {item('lock', 'Change password', () => setEditing('password'))}
           {item('tag', 'Manage categories', onManageCategories)}

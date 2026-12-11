@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { buildInsights, dueReminders, reminderList } from '../insights';
 import { describeTransaction, formatMoney, limitState, sortCategories } from '../utils';
 import { buildReport } from '../reports';
 import { Avatar, TransactionRow } from './ui';
@@ -11,8 +12,25 @@ const Action = ({ icon, label, onClick, soft }) => (
   </button>
 );
 
-const Home = ({ user, account, transactions, onPay, onScan, onMyQr, onNavigate, onOpen, onThread, onManageCategories }) => {
+const Home = ({ user, account, transactions, onPay, onScan, onMyQr, onAssistant, reminders, onReminders, onPayReminder, onInsightAction, onOpenTransaction, onNavigate, onOpen, onThread, onManageCategories }) => {
   const [showBalance, setShowBalance] = useState(false);
+  const dismissKey = `dismissedInsights:${user.userId}`;
+  const [dismissed, setDismissed] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(dismissKey)) || []; } catch { return []; }
+  });
+  const [working, setWorking] = useState('');
+  const dismiss = (id) => {
+    const next = [...dismissed, id];
+    setDismissed(next);
+    try { localStorage.setItem(dismissKey, JSON.stringify(next)); } catch { /* storage may be unavailable */ }
+  };
+  const run = async (insight) => {
+    setWorking(insight.id);
+    if (await onInsightAction(insight.action)) dismiss(insight.id);
+    setWorking('');
+  };
+  const due = dueReminders(reminderList(reminders, transactions, user.userId));
+  const insights = buildInsights(transactions, user.userId, account.categories, reminders).filter((i) => !dismissed.includes(i.id));
   const month = buildReport(transactions, user.userId, 'month');
   const top = month.categories.slice(0, 3);
   const overLimit = account.categories.filter((c) => limitState(c.spent, c.limit) === 'over');
@@ -30,6 +48,27 @@ const Home = ({ user, account, transactions, onPay, onScan, onMyQr, onNavigate, 
   return (
     <div className="home">
       <div className="col">
+        {due.length > 0 && (
+          <section className="card due-card" aria-label="Payments due">
+            <div className="card-head">
+              <h2>Payments due</h2>
+              <button type="button" className="link" onClick={() => onReminders()}>Reminders</button>
+            </div>
+            <ul className="list">
+              {due.map((r) => (
+                <li key={r._id} className="row due-row">
+                  <Avatar name={r.name} />
+                  <span className="row-main">
+                    <strong>{r.name}</strong>
+                    <small className={r.state === 'overdue' ? 'error-text' : ''}>{r.when} · {formatMoney(r.amount)} · {r.category}</small>
+                  </span>
+                  <button type="button" className="button primary small" onClick={() => onPayReminder(r)}>Pay</button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         <section className="card">
           <h2>Transfer money</h2>
           <div className="actions three">
@@ -72,6 +111,15 @@ const Home = ({ user, account, transactions, onPay, onScan, onMyQr, onNavigate, 
         </section>
 
         <section className="card">
+          <h2>Tools</h2>
+          <div className="actions three">
+            <Action icon="help" label="Ask PayWise" onClick={onAssistant} />
+            <Action icon="calc" label="Calculator" onClick={() => onNavigate('calculator')} />
+            <Action icon="bell" label="Reminders" onClick={() => onReminders()} />
+          </div>
+        </section>
+
+        <section className="card">
           <h2>People</h2>
           {contacts.length === 0 ? (
             <p className="muted">People you pay will show up here.</p>
@@ -89,6 +137,28 @@ const Home = ({ user, account, transactions, onPay, onScan, onMyQr, onNavigate, 
       </div>
 
       <div className="col">
+        {insights.length > 0 && (
+          <section className="card" aria-label="For you">
+            <h2>For you</h2>
+            <ul className="insights">
+              {insights.map((i) => (
+                <li key={i.id} className={`insight ${i.tone}`}>
+                  <span className="action-icon soft"><Icon name={i.icon} size={20} /></span>
+                  <span className="row-main">
+                    <strong>{i.title}</strong>
+                    <span>{i.text}</span>
+                    <span className="insight-actions">
+                      {i.action && <button type="button" className="button primary small" disabled={working === i.id} onClick={() => run(i)}>{i.action.label}</button>}
+                      {i.transaction && <button type="button" className="link" onClick={() => onOpenTransaction(i.transaction)}>View</button>}
+                    </span>
+                  </span>
+                  <button type="button" className="icon-button" aria-label={`Dismiss: ${i.title}`} onClick={() => dismiss(i.id)}><Icon name="close" size={16} /></button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         <section className="card insight-card">
           <div className="card-head">
             <h2>Money this month</h2>

@@ -50,4 +50,8 @@ export const deleteCategory = (userId, name) => data(api.delete(`/categories/${u
 export const setCategoryLimit = (userId, name, limit) =>
   data(api.put(`/categories/${userId}/${enc(name)}/set-limit`, { limit }));
 
+export const getReminders = () => data(api.get('/reminders'));
+export const addReminder = (reminder) => data(api.post('/reminders', reminder));
+export const deleteReminder = (id) => data(api.delete(`/reminders/${enc(id)}`));
+
 export default api;

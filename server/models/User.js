@@ -26,6 +26,15 @@ const userSchema = new mongoose.Schema({
       limit: { type: Number, default: 0 }, // Spending limit for this category (0 means no limit)
     },
   ],
+  // Payments the user wants to be reminded about each month (the app offers a one-tap payment; nothing is paid automatically)
+  reminders: [
+    {
+      upiId: { type: String, required: true },
+      amount: { type: Number, required: true },
+      category: { type: String, default: 'Other' },
+      day: { type: Number, required: true, min: 1, max: 28 }, // day of the month
+    },
+  ],
 });
 
 // Pre-save hook to hash password before saving user and initialize categories

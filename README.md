@@ -22,6 +22,12 @@
 - **Real-time Processing**: Instant money transfers
 
 ### 📊 **Financial Management**
+- **Ask PayWise (assistant)**: tap the **?** button in the top corner and ask in plain words, for example "Where did my money go this month?", "How much did I pay Ravi?" or "Am I within my limits?". Each answer shows the transactions it is based on. It works only on your own transactions, on your device: nothing is sent to an AI service
+- **Payment reminders**: set rent and other monthly payments up once; when one is due, Home shows it with the person, amount and category filled in, ready to pay with one tap. Nothing is ever paid automatically: you confirm each payment with your password
+- **Suggestions for you**: Home points out a limit you're on course to pass (with the date), an unusually large payment, a category running well ahead of last month, payments that look monthly (and offers a reminder), and a limit worth setting, each with a one-tap action
+- **Smart paying**: remembers the category and amounts you usually pay each person, and warns about a first payment to someone or a repeat of a payment made moments ago
+- **Assistant commands**: "Pay Ravi 500 for food" opens that payment ready to confirm, and "Set food limit to 2k" asks before changing the limit
+- **Calculator**: a built-in calculator with percent, brackets and a split-the-bill helper; it can send its answer straight to a payment
 - **Spending Analysis**: Detailed category-wise spending insights
 - **Transaction History**: Complete transaction records
 - **Interactive Charts**: Visual spending trends and analytics
@@ -168,6 +174,12 @@
     received: Number,
     type: String,
     limit: Number
+  }],
+  reminders: [{
+    upiId: String,   // who to pay
+    amount: Number,
+    category: String,
+    day: Number      // day of the month, 1 to 28
   }]
 }
 ```
@@ -213,6 +225,11 @@ All endpoints except register and login need the token in the `x-auth-token` hea
 - `POST /api/categories/:userId` - Add category
 - `DELETE /api/categories/:userId/:categoryName` - Delete a custom category
 - `PUT /api/categories/:userId/:categoryName/set-limit` - Set or remove a limit
+
+### **Reminders**
+- `GET /api/reminders` - Your monthly payment reminders
+- `POST /api/reminders` - Add one (UPI ID or phone number, amount, category, day 1 to 28)
+- `DELETE /api/reminders/:id` - Remove one
 
 ### **Analytics**
 - `GET /api/analysis/:userId` - Totals by category
