@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { toast } from 'react-toastify';
-import { addReminder, deleteReminder, lookupRecipient } from '../api';
+import { addReminder, deleteReminder, lookupRecipient, setAutopay } from '../api';
 import { ordinal, reminderList } from '../insights';
 import { errorMessage, formatMoney, recentPayees, sortCategories } from '../utils';
-import { Alert, Avatar, Modal } from './ui';
+import { Alert, Avatar, Modal, PasswordInput } from './ui';
 import { CategoryIcon, Icon } from './icons';
 
 const DAYS = Array.from({ length: 28 }, (_, i) => i + 1);
@@ -14,6 +14,8 @@ const AddReminder = ({ transactions, userId, categories, prefill, onSaved, onCan
   const [amount, setAmount] = useState(prefill ? String(prefill.amount) : '');
   const [category, setCategory] = useState(prefill?.category || 'Other');
   const [day, setDay] = useState(prefill?.day || 1);
+  const [autopay, setAutopayOn] = useState(false);
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const valid = /^\d+(\.\d{1,2})?$/.test(amount) && Number(amount) > 0;
@@ -35,8 +37,8 @@ const AddReminder = ({ transactions, userId, categories, prefill, onSaved, onCan
     setBusy(true);
     setError('');
     try {
-      await addReminder({ upiId: payee.upiId, amount: Number(amount), category, day: Number(day) });
-      toast.success(`Reminder set for ${payee.name}`);
+      await addReminder({ upiId: payee.upiId, amount: Number(amount), category, day: Number(day), ...(autopay && { autopay: true, password }) });
+      toast.success(autopay ? `AutoPay set up for ${payee.name}` : `Reminder set for ${payee.name}`);
       await onSaved();
     } catch (err) {
       setError(errorMessage(err));
@@ -95,11 +97,62 @@ const AddReminder = ({ transactions, userId, categories, prefill, onSaved, onCan
         </select>
         <small className="hint">Every month. Days after the 28th are not offered so that every month has the day.</small>
       </div>
-      <p className="muted">You'll get a one-tap payment on Home when it's due. Nothing is paid automatically: you confirm each payment with your password.</p>
+      <div className="autopay-box stack">
+        <label className="check">
+          <input type="checkbox" checked={autopay} onChange={(e) => setAutopayOn(e.target.checked)} />
+          <span>Pay automatically (AutoPay)</span>
+        </label>
+        {autopay ? (
+          <>
+            <small className="hint">
+              PayWise will pay {valid ? formatMoney(Number(amount)) : 'this amount'} to {payee.name} on the {ordinal(day)} of every month from your balance, without asking again.
+              If you've already paid them for {category} that month, it is skipped. You can turn AutoPay off any time.
+            </small>
+            <PasswordInput id="autopay-password" label="Your password, to authorise AutoPay" value={password} onChange={setPassword} autoComplete="current-password" />
+          </>
+        ) : (
+          <small className="hint">Off: you'll get a one-tap payment on Home when it's due, and confirm it with your password.</small>
+        )}
+      </div>
       <Alert>{error}</Alert>
       <div className="button-row">
         <button type="button" className="button ghost" onClick={onCancel}>Cancel</button>
-        <button type="submit" className="button primary" disabled={busy || !valid}>Save reminder</button>
+        <button type="submit" className="button primary" disabled={busy || !valid || (autopay && !password)}>{autopay ? 'Set up AutoPay' : 'Save reminder'}</button>
+      </div>
+    </form>
+  );
+};
+
+// Turning AutoPay on for an existing reminder: the user authorises it with their password
+const AutopayConfirm = ({ reminder, onDone, onCancel }) => {
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await setAutopay(reminder._id, true, password);
+      toast.success(`AutoPay is on for ${reminder.name}`);
+      await onDone();
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="autopay-box stack" onSubmit={submit}>
+      <strong>Turn on AutoPay for {reminder.name}?</strong>
+      <small className="hint">
+        PayWise will pay {formatMoney(reminder.amount)} for {reminder.category} on the {ordinal(reminder.day)} of every month from your balance, without asking again.
+        If the {ordinal(reminder.day)} has already passed this month, it starts next month.
+      </small>
+      <PasswordInput id={`autopay-${reminder._id}`} label="Your password" value={password} onChange={setPassword} autoComplete="current-password" autoFocus />
+      <Alert>{error}</Alert>
+      <div className="button-row">
+        <button type="button" className="button ghost" onClick={onCancel}>Cancel</button>
+        <button type="submit" className="button primary" disabled={busy || !password}>Turn on AutoPay</button>
       </div>
     </form>
   );
@@ -107,6 +160,7 @@ const AddReminder = ({ transactions, userId, categories, prefill, onSaved, onCan
 
 const Reminders = ({ reminders, transactions, userId, categories, prefill, onChanged, onClose }) => {
   const [adding, setAdding] = useState(Boolean(prefill) || reminders.length === 0);
+  const [confirming, setConfirming] = useState('');
   const [error, setError] = useState('');
   const list = reminderList(reminders, transactions, userId);
 
@@ -121,8 +175,19 @@ const Reminders = ({ reminders, transactions, userId, categories, prefill, onCha
     }
   };
 
+  const turnOff = async (r) => {
+    setError('');
+    try {
+      await setAutopay(r._id, false);
+      toast.info(`AutoPay is off for ${r.name}. You'll get a reminder instead.`);
+      await onChanged();
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
   return (
-    <Modal title="Payment reminders" onClose={onClose}>
+    <Modal title="Reminders and AutoPay" onClose={onClose}>
       {adding ? (
         <AddReminder
           transactions={transactions}
@@ -134,17 +199,32 @@ const Reminders = ({ reminders, transactions, userId, categories, prefill, onCha
         />
       ) : (
         <div className="stack">
-          <p className="muted">Set up rent, fees and other monthly payments once. When one is due, Home shows it with the amount and category filled in.</p>
+          <p className="muted">Set up rent, fees and other monthly payments once. Pay them with one tap when they're due, or turn on AutoPay and PayWise pays them on the day.</p>
           <ul>
             {list.map((r) => (
-              <li key={r._id} className="reminder-row">
-                <Avatar name={r.name} />
-                <span className="row-main">
-                  <strong>{r.name}</strong>
-                  <small className="with-icon"><CategoryIcon name={r.category} size={14} /> {formatMoney(r.amount)} · {r.category} · every {ordinal(r.day)}</small>
-                </span>
-                <span className={`status ${r.state}`}>{r.when}</span>
-                <button type="button" className="icon-button" aria-label={`Remove reminder for ${r.name}`} onClick={() => remove(r)}><Icon name="close" size={16} /></button>
+              <li key={r._id} className="reminder-item">
+                <div className="reminder-row">
+                  <Avatar name={r.name} />
+                  <span className="row-main">
+                    <strong>{r.name}</strong>
+                    <small className="with-icon"><CategoryIcon name={r.category} size={14} /> {formatMoney(r.amount)} · {r.category} · every {ordinal(r.day)}</small>
+                  </span>
+                  <span className={`status ${r.state}`}>{r.when}</span>
+                  <button type="button" className="icon-button" aria-label={`Remove reminder for ${r.name}`} onClick={() => remove(r)}><Icon name="close" size={16} /></button>
+                </div>
+                <div className="reminder-actions">
+                  {r.autopay ? (
+                    <>
+                      <span className="chip">AutoPay on</span>
+                      <button type="button" className="link" onClick={() => turnOff(r)}>Turn off AutoPay</button>
+                    </>
+                  ) : confirming !== r._id && (
+                    <button type="button" className="link" onClick={() => { setError(''); setConfirming(r._id); }}>Turn on AutoPay</button>
+                  )}
+                </div>
+                {confirming === r._id && !r.autopay && (
+                  <AutopayConfirm reminder={r} onDone={async () => { await onChanged(); setConfirming(''); }} onCancel={() => setConfirming('')} />
+                )}
               </li>
             ))}
           </ul>

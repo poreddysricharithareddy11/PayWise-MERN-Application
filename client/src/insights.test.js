@@ -110,3 +110,23 @@ test('suggests a reminder for a monthly payment and a limit from usual spending'
   const fees = [paid(2026, 8, 5, 800, 'Other', RAVI), paid(2026, 9, 5, 800, 'Other', RAVI), paid(2026, 10, 5, 800, 'Other', RAVI)];
   expect(find(buildInsights(fees, 'me', [{ name: 'Other', spent: 0, limit: 0 }], [], now), 'limit')).toBeUndefined();
 });
+
+test('a payment in another category to the same person does not count as paying the reminder', () => {
+  expect(state(reminder(1), [paid(2026, 11, 2, 200, 'Food', LAND)]).state).toBe('overdue');
+});
+
+test('AutoPay reminders show what AutoPay will do or did', () => {
+  const auto = (day, extra = {}) => ({ ...reminder(day), autopay: true, autopayFrom: '2026-12', ...extra });
+  expect(state(auto(20))).toEqual({ state: 'auto', when: 'AutoPay on 20 Dec' });
+  expect(state(auto(10))).toEqual({ state: 'auto', when: 'AutoPay paying today' });
+  expect(state(auto(10, { autopayStatus: 'paid', autopayPaidPeriod: '2026-12' }))).toEqual({ state: 'paid', when: 'Paid by AutoPay' });
+  expect(state(auto(10, { autopayStatus: 'skipped', autopayPaidPeriod: '2026-12' }))).toEqual({ state: 'paid', when: 'Skipped: already paid' });
+  expect(state(auto(10, { autopayFrom: '2027-01' }))).toEqual({ state: 'auto', when: 'AutoPay from 10 Jan' });
+  // last month's success does not count for this month
+  expect(state(auto(20, { autopayStatus: 'paid', autopayPaidPeriod: '2026-11' })).state).toBe('auto');
+  const failed = state(auto(10, { autopayStatus: 'failed', autopayNote: 'Insufficient funds.' }));
+  expect(failed).toMatchObject({ state: 'overdue', when: 'AutoPay failed: Insufficient funds.' });
+  // a failed AutoPay is due again on Home (so it can be paid by hand); a pending one is not
+  const list = reminderList([auto(10, { _id: 'a'.repeat(24), autopayStatus: 'failed', autopayNote: 'Insufficient funds.' }), auto(20, { _id: 'b'.repeat(24) })], [], 'me', now);
+  expect(list.map((r) => r.state)).toEqual(['overdue', 'auto']);
+});

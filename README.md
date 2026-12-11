@@ -23,7 +23,8 @@
 
 ### 📊 **Financial Management**
 - **Ask PayWise (assistant)**: tap the **?** button in the top corner and ask in plain words, for example "Where did my money go this month?", "How much did I pay Ravi?" or "Am I within my limits?". Each answer shows the transactions it is based on. It works only on your own transactions, on your device: nothing is sent to an AI service
-- **Payment reminders**: set rent and other monthly payments up once; when one is due, Home shows it with the person, amount and category filled in, ready to pay with one tap. Nothing is ever paid automatically: you confirm each payment with your password
+- **Payment reminders**: set rent and other monthly payments up once; when one is due, Home shows it with the person, amount and category filled in, ready to pay with one tap and your password
+- **AutoPay**: turn it on for a reminder (authorised once with your password) and PayWise pays it on the due day by itself. It never pays twice in a month, skips a month you already paid that person for that category, starts next month if the day has already passed, and when there isn't enough money it shows why and tries again later that month. Turn it off any time; AutoPay payments are labelled in your history
 - **Suggestions for you**: Home points out a limit you're on course to pass (with the date), an unusually large payment, a category running well ahead of last month, payments that look monthly (and offers a reminder), and a limit worth setting, each with a one-tap action
 - **Smart paying**: remembers the category and amounts you usually pay each person, and warns about a first payment to someone or a repeat of a payment made moments ago
 - **Assistant commands**: "Pay Ravi 500 for food" opens that payment ready to confirm, and "Set food limit to 2k" asks before changing the limit
@@ -76,6 +77,8 @@
 - JWT-based authentication
 - Password visibility toggle
 - Edit your name and change your password
+- Email asked for at registration (existing accounts can add one under Profile → Recovery email)
+- **Forgot password**: enter your email, UPI ID or phone number and a one-time reset link (valid for 30 minutes) is emailed to the registered address
 
 ### **Money Transfer System**
 - Send money via UPI ID or phone number
@@ -139,6 +142,13 @@
    MONGO_URI=your_mongodb_connection_string
    JWT_SECRET=your_jwt_secret
    PORT=5000
+   FRONTEND_URL=http://localhost:3000   # the website address; reset links point here
+   # Email for password reset links (Brevo, free plan). Without these, locally the
+   # link is printed in the server console instead of being emailed.
+   BREVO_API_KEY=your_brevo_api_key
+   MAIL_FROM=a-sender-you-verified-in-brevo@example.com
+   # AutoPay works out the due day in this time zone (default Asia/Kolkata)
+   APP_TIMEZONE=Asia/Kolkata
 
    # Frontend (.env file in client directory)
    # Needed in production. Leave unset locally: the app then uses port 5000 of the host that served it.
@@ -166,7 +176,10 @@
   name: String,
   phone: String,
   upiId: String,
+  email: String,            // where password reset links go
   password: String,
+  resetTokenHash: String,   // SHA-256 of the current reset token; the token itself is only in the email
+  resetTokenExpires: Date,
   balance: Number,
   categories: [{
     name: String,
@@ -179,7 +192,13 @@
     upiId: String,   // who to pay
     amount: Number,
     category: String,
-    day: Number      // day of the month, 1 to 28
+    day: Number,     // day of the month, 1 to 28
+    autopay: Boolean,  // pay automatically on the day
+    autopayFrom: String,        // first month AutoPay may pay ('YYYY-MM')
+    autopayPaidPeriod: String,  // last month AutoPay dealt with
+    autopayStatus: String,      // 'paid', 'skipped' or 'failed'
+    autopayNote: String,        // why it failed or was skipped
+    autopayAt: Date             // last attempt
   }]
 }
 ```
@@ -193,6 +212,7 @@
   category: String,
   timestamp: Date,
   requestId: String, // stops a retried payment being charged twice
+  via: String,       // 'autopay' when AutoPay made the payment
   messages: [{
     sender: ObjectId,
     message: String,
@@ -203,7 +223,7 @@
 
 ## 🔧 API Endpoints
 
-All endpoints except register and login need the token in the `x-auth-token` header.
+All endpoints except register, login, forgot-password and reset-password need the token in the `x-auth-token` header.
 
 ### **Authentication and profile**
 - `POST /api/auth/register` - User registration
@@ -211,6 +231,9 @@ All endpoints except register and login need the token in the `x-auth-token` hea
 - `GET /api/auth` - Current user
 - `PUT /api/auth/profile` - Change your name
 - `PUT /api/auth/password` - Change your password
+- `PUT /api/auth/email` - Add or change your recovery email (needs your password)
+- `POST /api/auth/forgot-password` - Email a reset link (email, UPI ID or phone number); the answer is the same whether or not the account exists
+- `POST /api/auth/reset-password` - Set a new password with the token from the link (works once, for 30 minutes)
 
 ### **Transactions**
 - `GET /api/lookup?identifier=` - Name behind a UPI ID or phone number
@@ -229,7 +252,10 @@ All endpoints except register and login need the token in the `x-auth-token` hea
 ### **Reminders**
 - `GET /api/reminders` - Your monthly payment reminders
 - `POST /api/reminders` - Add one (UPI ID or phone number, amount, category, day 1 to 28)
+- `PUT /api/reminders/:id/autopay` - Turn AutoPay on (`{ enabled: true, password }`) or off (`{ enabled: false }`)
 - `DELETE /api/reminders/:id` - Remove one
+
+`POST /api/reminders` also takes `autopay: true` with `password` to set up AutoPay in one step. AutoPay runs when the server starts, every 15 minutes, and whenever the payer's app loads reminders, so on a host that sleeps when idle a due payment is made as soon as the app is opened.
 
 ### **Analytics**
 - `GET /api/analysis/:userId` - Totals by category
@@ -244,7 +270,7 @@ All endpoints except register and login need the token in the `x-auth-token` hea
 
 ### **Backend (Render)**
 1. Connect GitHub repository to Render
-2. Set environment variables
+2. Set environment variables: `MONGO_URI`, `JWT_SECRET`, `FRONTEND_URL`, and for reset emails `BREVO_API_KEY` and `MAIL_FROM` (Render's free plan blocks email over SMTP, which is why an HTTP email service is used)
 3. Configure build settings
 
 ### **Database (MongoDB Atlas)**

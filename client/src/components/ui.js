@@ -90,7 +90,7 @@ export const TransactionRow = ({ txn, userId, onOpen }) => {
         <span className="row-main">
           <small>{sent ? 'Paid to' : 'Received from'}</small>
           <strong>{name}</strong>
-          <small>{when} · {txn.category}</small>
+          <small>{when} · {txn.category}{txn.via === 'autopay' ? ' · AutoPay' : ''}</small>
         </span>
         <span className={`amount ${sent ? '' : 'in'}`}>
           {sent ? '' : '+'}

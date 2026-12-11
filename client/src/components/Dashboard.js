@@ -54,12 +54,17 @@ const Dashboard = ({ user, onUserChange, handleLogout, theme, onToggleTheme }) =
     const request = ++latestRequest.current;
     try {
       // reminders are optional: an older server without them must not break the app
-      const [nextAccount, history, nextReminders] = await Promise.all([getBalance(user.userId), getTransactions(user.userId), getReminders().catch(() => [])]);
+      // Reminders first: loading them makes any AutoPay payment that is due, so the balance and history below include it
+      const nextReminders = await getReminders().catch(() => []);
+      const [nextAccount, history] = await Promise.all([getBalance(user.userId), getTransactions(user.userId)]);
       if (request !== latestRequest.current) return; // a newer refresh has already started
       if (seen.current) {
         history
           .filter((t) => !seen.current.has(t._id) && t.receiverId?._id === user.userId)
           .forEach((t) => toast.success(`You received ${formatMoney(t.amount)} from ${t.senderId?.name || 'someone'}`));
+        history
+          .filter((t) => !seen.current.has(t._id) && t.via === 'autopay' && t.senderId?._id === user.userId)
+          .forEach((t) => toast.info(`AutoPay paid ${formatMoney(t.amount)} to ${t.receiverId?.name || 'someone'} for ${t.category}`));
       }
       seen.current = new Set(history.map((t) => t._id));
       setAccount(nextAccount);

@@ -190,6 +190,11 @@ input, select {
 .status.overdue { background: var(--error-bg); color: var(--out); }
 .status.today, .status.soon { background: var(--warn-bg); color: var(--warn-text); }
 .status.paid { background: var(--info-bg); color: var(--in); }
+.status.auto { background: var(--info-bg); color: var(--info-text); }
+.reminder-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.autopay-box { border: 1px solid var(--border, rgba(127,127,127,.25)); border-radius: 12px; padding: 10px 12px; }
+.autopay-box label.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 600; cursor: pointer; }
+.autopay-box label.check input { margin-top: 3px; width: 18px; height: 18px; }
 .appbar-button.help { background: #fff; color: var(--primary); }
 :root[data-theme='dark'] .appbar-button.help { background: #ede5ff; color: #3d1491; }
 .modal.chat { display: flex; flex-direction: column; height: min(82vh, 700px); max-width: 520px; overflow: hidden; padding-bottom: 12px; }
@@ -420,3 +425,8 @@ li:last-child > .menu-item { border-bottom: 0; }
   .print-only { display: block; font-weight: 700; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+.forgot-link { align-self: flex-end; margin-top: -6px; font-size: 0.9rem; }
+.reminder-item { border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+.reminder-item:last-child { border-bottom: 0; }
+.reminder-item .reminder-row { border-bottom: 0; padding-bottom: 4px; }
+.reminder-item .autopay-box { margin-top: 8px; }

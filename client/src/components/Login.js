@@ -3,7 +3,7 @@ import { login } from '../api';
 import { errorMessage } from '../utils';
 import { Alert, PasswordInput } from './ui';
 
-const Login = ({ setUser, onSwitchToRegister, initialIdentifier = '', notice }) => {
+const Login = ({ setUser, onSwitchToRegister, onForgotPassword, initialIdentifier = '', notice }) => {
   const [identifier, setIdentifier] = useState(initialIdentifier);
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -40,6 +40,9 @@ const Login = ({ setUser, onSwitchToRegister, initialIdentifier = '', notice }) 
         />
       </div>
       <PasswordInput id="password" label="Password" value={password} onChange={setPassword} autoComplete="current-password" />
+      {onForgotPassword && (
+        <button type="button" className="link forgot-link" onClick={onForgotPassword}>Forgot password?</button>
+      )}
       <Alert>{error}</Alert>
       <button type="submit" className="button primary" disabled={busy}>
         {busy ? 'Signing in…' : 'Login'}

@@ -28,13 +28,31 @@ const createdAt = (reminder) => {
   return Number.isFinite(seconds) && String(reminder._id).length === 24 ? new Date(seconds * 1000) : null;
 };
 
-const ORDER = { overdue: 0, today: 1, soon: 2, later: 3, paid: 4 };
+const ORDER = { overdue: 0, today: 1, soon: 2, auto: 3, later: 4, paid: 5 };
+const periodOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 
 // 'paid' once you've paid that person this month; otherwise how close the due day is
 export const reminderStatus = (reminder, transactions, userId, now = new Date()) => {
   const start = monthStart(now);
-  const paid = sentBy(transactions, userId).some((t) => payeeOf(t, userId).upiId === reminder.upiId && new Date(t.timestamp) >= start);
+  const sameCategory = (t) => (t.category || 'Other').toLowerCase() === (reminder.category || 'Other').toLowerCase();
+  const paid = sentBy(transactions, userId).some((t) => payeeOf(t, userId).upiId === reminder.upiId && sameCategory(t) && new Date(t.timestamp) >= start);
   const today = now.getDate();
+  const period = periodOf(now);
+  const nextDue = shortDate(new Date(now.getFullYear(), now.getMonth() + (today > reminder.day ? 1 : 0), reminder.day));
+
+  if (reminder.autopay) {
+    if (paid || reminder.autopayPaidPeriod === period) {
+      return { state: 'paid', when: reminder.autopayStatus === 'skipped' && !paid ? 'Skipped: already paid' : reminder.autopayStatus === 'paid' && reminder.autopayPaidPeriod === period ? 'Paid by AutoPay' : 'Paid this month' };
+    }
+    if (reminder.autopayFrom && reminder.autopayFrom > period) {
+      return { state: 'auto', when: `AutoPay from ${shortDate(new Date(now.getFullYear(), now.getMonth() + 1, reminder.day))}` };
+    }
+    if (reminder.autopayStatus === 'failed' && today >= reminder.day) {
+      return { state: 'overdue', when: `AutoPay failed: ${reminder.autopayNote || 'will try again'}`, failed: true };
+    }
+    return { state: 'auto', when: today >= reminder.day ? 'AutoPay paying today' : `AutoPay on ${nextDue}` };
+  }
+
   const created = createdAt(reminder);
   // a reminder made after this month's due day starts next month, rather than being late on day one
   const startsNextMonth = created && created >= start && created.getDate() > reminder.day;

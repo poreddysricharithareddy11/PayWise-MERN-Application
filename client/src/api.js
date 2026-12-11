@@ -32,7 +32,11 @@ const enc = encodeURIComponent;
 export const register = (userData) => data(api.post('/auth/register', userData));
 export const login = (credentials) => data(api.post('/auth/login', credentials));
 
+export const forgotPassword = (identifier) => data(api.post('/auth/forgot-password', { identifier }));
+export const resetPassword = (token, password) => data(api.post('/auth/reset-password', { token, password }));
+
 export const updateProfile = (name) => data(api.put('/auth/profile', { name }));
+export const updateEmail = (email, password) => data(api.put('/auth/email', { email, password }));
 export const changePassword = (currentPassword, newPassword) =>
   data(api.put('/auth/password', { currentPassword, newPassword }));
 
@@ -52,6 +56,7 @@ export const setCategoryLimit = (userId, name, limit) =>
 
 export const getReminders = () => data(api.get('/reminders'));
 export const addReminder = (reminder) => data(api.post('/reminders', reminder));
+export const setAutopay = (id, enabled, password) => data(api.put(`/reminders/${enc(id)}/autopay`, { enabled, password }));
 export const deleteReminder = (id) => data(api.delete(`/reminders/${enc(id)}`));
 
 export default api;

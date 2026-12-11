@@ -7,46 +7,11 @@ const auth = require('../middleware/auth');
 const { passwordAttempts, lookups } = require('../middleware/limits');
 const mongoose = require('mongoose');
 
-// Predefined categories that are always available and cannot be deleted
-const PREDEFINED_CATEGORIES = ['Shopping', 'Groceries', 'Food', 'Rent', 'Other'];
+const { PREDEFINED_CATEGORIES, TransferError, toMoney, findByIdentifier, transfer } = require('../services/transfer');
+const { runAutopay, firstPeriod } = require('../services/autopay');
 
 // Case-insensitive exact match for a category name
 const exactName = (name) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
-
-// A rejected transfer: thrown inside the database transaction so it is rolled back
-class TransferError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
-// Money is stored as rupees; round after arithmetic so paise don't drift (0.1 + 0.2)
-const toMoney = (n) => Math.round(n * 100) / 100;
-
-const findByIdentifier = (identifier) =>
-  User.findOne(identifier.includes('@') ? { upiId: identifier } : { phone: identifier });
-
-// --- Helper function to find or create category in a user's categories array ---
-// This function ensures that if a category doesn't exist for a user, it's added
-// with default values. It also handles setting the 'type' correctly.
-const findOrCreateCategory = (user, categoryName, isPredefined) => {
-  let category = user.categories.find(cat => cat.name.toLowerCase() === categoryName.toLowerCase());
-
-  if (!category) {
-    // If category doesn't exist, create it.
-    // New categories (custom or predefined upon first use) start with 0 spent/received and 0 limit.
-    category = {
-      name: categoryName,
-      spent: 0,
-      received: 0,
-      type: isPredefined ? 'predefined' : 'custom',
-      limit: 0
-    };
-    user.categories.push(category);
-  }
-  return category;
-};
 
 // @route GET /api/lookup?identifier=
 // @desc Show who a UPI ID or phone number belongs to, before paying
@@ -125,69 +90,7 @@ router.post('/send', auth, async (req, res) => {
     if (!isPasswordMatch) return res.status(403).json({ error: 'Incorrect password' });
     passwordAttempts.reset(`user:${req.user.id}`);
 
-    // Balance check, debit, credit and history record commit together or not at all.
-    // If another transfer touches the same account first, MongoDB aborts and the callback re-runs.
-    let result;
-    const session = await mongoose.startSession();
-    try {
-      await session.withTransaction(async () => {
-        // Re-read inside the transaction so the balance is current, including on a retry
-        const sender = await User.findById(senderId).session(session);
-        const receiver = await findByIdentifier(receiverIdentifier).session(session);
-
-        // Already processed this payment request? Return the original instead of paying again
-        if (requestId) {
-          const previous = await Transaction.findOne({ senderId, requestId }).session(session);
-          if (previous) {
-            if (previous.amount !== amount || !receiver || !previous.receiverId.equals(receiver._id)) {
-              throw new TransferError(409, 'This payment request was already used. Please start again.');
-            }
-            result = { transaction: previous, duplicate: true };
-            return;
-          }
-        }
-
-        if (!receiver) throw new TransferError(404, 'Receiver not found.');
-        if (sender.balance < amount) throw new TransferError(400, 'Insufficient funds.');
-        if (sender._id.equals(receiver._id)) throw new TransferError(400, 'Cannot send money to yourself.');
-
-        const actualCategoryName = (category && category.trim()) || 'Other';
-        const isCategoryPredefined = PREDEFINED_CATEGORIES.includes(actualCategoryName);
-
-        // Perform the money transfer
-        sender.balance = toMoney(sender.balance - amount);
-        receiver.balance = toMoney(receiver.balance + amount);
-
-        // Update sender's category spending
-        const senderCategory = findOrCreateCategory(sender, actualCategoryName, isCategoryPredefined);
-        senderCategory.spent = toMoney(senderCategory.spent + amount);
-        sender.markModified('categories'); // Mark categories array as modified for Mongoose to save changes
-
-        // Update receiver's category receiving
-        const receiverCategory = findOrCreateCategory(receiver, actualCategoryName, isCategoryPredefined);
-        receiverCategory.received = toMoney(receiverCategory.received + amount);
-        receiver.markModified('categories'); // Mark categories array as modified
-
-        // Save updated user documents
-        await sender.save();
-        await receiver.save();
-
-        // Create transaction record
-        const [transaction] = await Transaction.create([{
-          senderId: sender._id,
-          receiverId: receiver._id,
-          amount,
-          category: actualCategoryName,
-          requestId,
-          timestamp: new Date()
-        }], { session });
-
-        result = { transaction };
-      });
-    } finally {
-      await session.endSession();
-    }
-
+    const result = await transfer({ senderId, receiverIdentifier, amount, category, requestId });
     res.json({ message: 'Transaction successful', ...result });
   } catch (err) {
     if (err instanceof TransferError) {
@@ -516,13 +419,38 @@ router.get('/analytics/:userId/monthly-spending', auth, async (req, res) => {
 // @route GET /api/reminders
 // @desc The user's monthly payment reminders, with the payee's current name
 // @access Private
+const reminderView = (r, name) => ({
+  _id: r._id, upiId: r.upiId, name: name || r.upiId, amount: r.amount, category: r.category, day: r.day,
+  autopay: Boolean(r.autopay), autopayFrom: r.autopayFrom, autopayPaidPeriod: r.autopayPaidPeriod,
+  autopayStatus: r.autopayStatus, autopayNote: r.autopayNote, autopayAt: r.autopayAt,
+});
+
+// Turning AutoPay on lets the server pay without asking again, so it needs the user's password
+async function checkPassword(req, res) {
+  const { password } = req.body;
+  if (typeof password !== 'string' || !password) {
+    res.status(400).json({ error: 'Enter your password to turn on AutoPay.' });
+    return false;
+  }
+  if (!passwordAttempts.allow(`user:${req.user.id}`, res)) return false;
+  const user = await User.findById(req.user.id);
+  if (!user || !(await user.matchPassword(password))) {
+    res.status(403).json({ error: 'Incorrect password' });
+    return false;
+  }
+  passwordAttempts.reset(`user:${req.user.id}`);
+  return true;
+}
+
 router.get('/reminders', auth, async (req, res) => {
   try {
+    // Make any AutoPay payment that is due first, so the app shows it straight away
+    await runAutopay({ userId: req.user.id }).catch((err) => console.error('AutoPay run failed:', err.message));
     const user = await User.findById(req.user.id).select('reminders');
     if (!user) return res.status(404).json({ error: 'User not found' });
     const payees = await User.find({ upiId: { $in: user.reminders.map((r) => r.upiId) } }).select('name upiId');
     const names = new Map(payees.map((p) => [p.upiId, p.name]));
-    res.json(user.reminders.map((r) => ({ _id: r._id, upiId: r.upiId, name: names.get(r.upiId) || r.upiId, amount: r.amount, category: r.category, day: r.day })));
+    res.json(user.reminders.map((r) => reminderView(r, names.get(r.upiId))));
   } catch (err) {
     console.error('Server error fetching reminders:', err.message);
     res.status(500).json({ error: 'Could not load your reminders.' });
@@ -547,6 +475,8 @@ router.post('/reminders', auth, async (req, res) => {
     const payee = await findByIdentifier(upiId.trim());
     if (!payee) return res.status(404).json({ error: 'No PayWise account found for that UPI ID or phone number.' });
     if (payee.id === req.user.id) return res.status(400).json({ error: 'You cannot set a reminder to pay yourself.' });
+    const autopay = req.body.autopay === true;
+    if (autopay && !(await checkPassword(req, res))) return;
 
     // at most 20 reminders, and one per payee and day
     const user = await User.findOneAndUpdate(
@@ -555,15 +485,44 @@ router.post('/reminders', auth, async (req, res) => {
         'reminders.19': { $exists: false },
         reminders: { $not: { $elemMatch: { upiId: payee.upiId, day } } },
       },
-      { $push: { reminders: { upiId: payee.upiId, amount, category: (category || 'Other').trim() || 'Other', day } } },
+      { $push: { reminders: { upiId: payee.upiId, amount, category: (category || 'Other').trim() || 'Other', day, autopay, ...(autopay && { autopayFrom: firstPeriod(day) }) } } },
       { new: true }
     );
     if (!user) return res.status(400).json({ error: 'You already have a reminder for that person on that day, or 20 reminders in total.' });
     const added = user.reminders[user.reminders.length - 1];
-    res.status(201).json({ _id: added._id, upiId: added.upiId, name: payee.name, amount: added.amount, category: added.category, day: added.day });
+    res.status(201).json(reminderView(added, payee.name));
   } catch (err) {
     console.error('Server error adding reminder:', err.message);
     res.status(500).json({ error: 'Could not save the reminder.' });
+  }
+});
+
+// @route PUT /api/reminders/:id/autopay
+// @desc Turn AutoPay on (needs the password) or off for one reminder
+// @access Private
+router.put('/reminders/:id/autopay', auth, async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Reminder not found.' });
+    const enabled = req.body.enabled === true;
+    const owner = await User.findOne({ _id: req.user.id, 'reminders._id': req.params.id }).select('reminders');
+    if (!owner) return res.status(404).json({ error: 'Reminder not found.' });
+    if (enabled && !(await checkPassword(req, res))) return;
+    const reminder = owner.reminders.id(req.params.id);
+    const set = enabled
+      ? { 'reminders.$.autopay': true, 'reminders.$.autopayFrom': firstPeriod(reminder.day) }
+      : { 'reminders.$.autopay': false };
+    const user = await User.findOneAndUpdate(
+      { _id: req.user.id, 'reminders._id': req.params.id },
+      { $set: set, ...(enabled && { $unset: { 'reminders.$.autopayStatus': 1, 'reminders.$.autopayNote': 1 } }) },
+      { new: true }
+    );
+    if (!user) return res.status(404).json({ error: 'Reminder not found.' });
+    const updated = user.reminders.id(req.params.id);
+    const payee = await User.findOne({ upiId: updated.upiId }).select('name');
+    res.json(reminderView(updated, payee?.name));
+  } catch (err) {
+    console.error('Server error changing AutoPay:', err.message);
+    res.status(500).json({ error: 'Could not change AutoPay.' });
   }
 });
 

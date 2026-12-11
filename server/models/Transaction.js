@@ -7,6 +7,7 @@ const transactionSchema = new mongoose.Schema({
   timestamp: { type: Date, default: Date.now },
   category: { type: String, default: 'Other' }, // This field is needed to link transactions to categories
   requestId: { type: String }, // sent by the client so a retried payment is not charged twice
+  via: { type: String, enum: ['autopay'] }, // set when AutoPay made the payment, not the user
   messages: [ // Ensure messages are still here if you use chat functionality
     {
       sender: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },

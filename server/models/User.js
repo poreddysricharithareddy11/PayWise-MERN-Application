@@ -15,6 +15,11 @@ const userSchema = new mongoose.Schema({
   phone: { type: String, unique: true, required: true },
   upiId: { type: String, unique: true, required: true },
   password: { type: String, required: true },
+  // Where password reset links are sent. Optional for accounts created before email was asked for.
+  email: { type: String, unique: true, sparse: true, lowercase: true, trim: true },
+  // SHA-256 of the current password reset token (the token itself is only in the emailed link)
+  resetTokenHash: { type: String },
+  resetTokenExpires: { type: Date },
   balance: { type: Number, default: 0 },
   // Each user will have their own array of categories
   categories: [
@@ -26,13 +31,20 @@ const userSchema = new mongoose.Schema({
       limit: { type: Number, default: 0 }, // Spending limit for this category (0 means no limit)
     },
   ],
-  // Payments the user wants to be reminded about each month (the app offers a one-tap payment; nothing is paid automatically)
+  // Payments the user wants to be reminded about each month. Without AutoPay the app offers a one-tap
+  // payment the user confirms; with AutoPay (authorised once with the password) the server pays on the day.
   reminders: [
     {
       upiId: { type: String, required: true },
       amount: { type: Number, required: true },
       category: { type: String, default: 'Other' },
       day: { type: Number, required: true, min: 1, max: 28 }, // day of the month
+      autopay: { type: Boolean, default: false },
+      autopayFrom: { type: String }, // first month ('YYYY-MM') AutoPay may pay, so turning it on never pays a past due day
+      autopayPaidPeriod: { type: String }, // last month AutoPay has dealt with (paid or skipped)
+      autopayStatus: { type: String, enum: ['paid', 'skipped', 'failed'] },
+      autopayNote: { type: String }, // why it failed or was skipped
+      autopayAt: { type: Date }, // last attempt
     },
   ],
 });

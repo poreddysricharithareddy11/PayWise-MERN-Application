@@ -3,6 +3,7 @@ import { toast, ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import Login from './components/Login';
 import Register from './components/Register';
+import { ForgotPassword, ResetPassword } from './components/PasswordReset';
 import Dashboard from './components/Dashboard';
 import SEO from './components/SEO';
 import { Icon } from './components/icons';
@@ -17,13 +18,23 @@ const storedUser = () => {
   }
 };
 
+// A password reset link opens the app at /#reset=<token>. The token is read once and
+// removed from the address bar, so it does not stay in the browser history.
+const takeResetToken = () => {
+  const match = window.location.hash.match(/^#reset=([a-f0-9]{64})$/);
+  if (match) window.history.replaceState(null, '', window.location.pathname);
+  return match ? match[1] : '';
+};
+
 const initialTheme = () =>
   localStorage.getItem('theme') ||
   (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 
 function App() {
   const [user, setUserState] = useState(storedUser);
-  const [showRegister, setShowRegister] = useState(false);
+  const [resetToken, setResetToken] = useState(takeResetToken);
+  // 'login', 'register' or 'forgot'
+  const [view, setView] = useState('login');
   const [registeredId, setRegisteredId] = useState('');
   const [notice, setNotice] = useState('');
   const [theme, setTheme] = useState(initialTheme);
@@ -44,6 +55,16 @@ function App() {
     setUserState(next);
   }, []);
 
+  // A reset link pasted into a tab where PayWise is already open only changes the #fragment
+  useEffect(() => {
+    const onHash = () => {
+      const token = takeResetToken();
+      if (token) setResetToken(token);
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setUser(null);
@@ -61,7 +82,7 @@ function App() {
   return (
     <>
       <SEO />
-      {user ? (
+      {user && !resetToken ? (
         <Dashboard user={user} onUserChange={setUser} handleLogout={() => setUser(null)} theme={theme} onToggleTheme={toggleTheme} />
       ) : (
         <main className="auth">
@@ -77,21 +98,36 @@ function App() {
           <section className="auth-panel">
             <div className="auth-theme">{themeButton}</div>
             <div className="card auth-card">
-              {showRegister ? (
+              {resetToken ? (
+                <ResetPassword
+                  token={resetToken}
+                  onDone={(msg) => {
+                    setResetToken('');
+                    setView('login');
+                    // Any open session belongs to the old password, so start again from the login screen
+                    if (user) setUser(null);
+                    toast.success(msg);
+                  }}
+                  onCancel={() => setResetToken('')}
+                />
+              ) : view === 'register' ? (
                 <Register
                   onRegisterSuccess={(upiId) => {
                     setRegisteredId(upiId);
-                    setShowRegister(false);
+                    setView('login');
                     toast.success('Registration is successful. Please log in.');
                   }}
-                  onSwitchToLogin={() => setShowRegister(false)}
+                  onSwitchToLogin={() => setView('login')}
                 />
+              ) : view === 'forgot' ? (
+                <ForgotPassword initialIdentifier={registeredId} onBack={() => setView('login')} />
               ) : (
                 <Login
                   setUser={setUser}
                   initialIdentifier={registeredId}
                   notice={notice}
-                  onSwitchToRegister={() => setShowRegister(true)}
+                  onSwitchToRegister={() => setView('register')}
+                  onForgotPassword={() => setView('forgot')}
                 />
               )}
             </div>
