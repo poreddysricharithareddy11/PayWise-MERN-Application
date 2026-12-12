@@ -237,7 +237,7 @@ All endpoints except register, login, the fingerprint login ones, forgot-passwor
 - `PUT /api/auth/email` - Add or change your recovery email (needs your password)
 - `POST /api/auth/verify-password` - Check your password, or `biometric` proof, before a download (wrong password: 403, so you stay logged in)
 - `POST /api/auth/forgot-password` - Email a reset link (email, UPI ID or phone number); the answer is the same whether or not the account exists
-- `POST /api/auth/reset-password` - Set a new password with the token from the link (works once, for 30 minutes)
+- `POST /api/auth/reset-password` - Set a new password with the token from the link (works once, for 30 minutes). Also turns off fingerprint / Face ID on the account, in case someone who knew the old password had added their own device
 
 ### **Fingerprint and Face ID**
 - `GET /api/auth/biometric` - Devices with fingerprint / Face ID set up

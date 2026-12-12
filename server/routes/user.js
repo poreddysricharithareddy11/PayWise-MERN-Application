@@ -327,9 +327,14 @@ router.post('/reset-password', async (req, res) => {
     user.password = password; // hashed by the model's pre-save hook
     user.resetTokenHash = undefined;
     user.resetTokenExpires = undefined;
+    // Someone who got in with the old password may have added their own device, so start again
+    const hadDevices = user.passkeys.length > 0;
+    user.passkeys = [];
     await user.save();
     passwordAttempts.reset(`user:${user.id}`);
-    res.json({ msg: 'Password changed. You can log in with your new password.' });
+    res.json({
+      msg: `Password changed. You can log in with your new password.${hadDevices ? ' Fingerprint and Face ID were turned off for your safety: set them up again in Profile.' : ''}`,
+    });
   } catch (err) {
     console.error(err.message);
     res.status(500).json({ msg: 'Could not change your password. Please try again.' });

@@ -102,6 +102,10 @@ async function registerPasskey(req, user, { challengeId, response, label }) {
     rpID: saved.rpID,
     label: typeof label === 'string' && label.trim() ? label.trim().slice(0, 40) : 'This device',
   };
+  // a credential belongs to one account only, so login can never be steered to another account
+  if (await User.exists({ 'passkeys.credentialId': passkey.credentialId })) {
+    throw new BiometricError('This device is already set up, or you have reached the limit.', 400);
+  }
   const updated = await User.findOneAndUpdate(
     { _id: user._id, 'passkeys.credentialId': { $ne: passkey.credentialId }, [`passkeys.${MAX_PASSKEYS - 1}`]: { $exists: false } },
     { $push: { passkeys: passkey } },
